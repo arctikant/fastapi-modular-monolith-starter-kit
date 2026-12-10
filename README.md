@@ -118,7 +118,7 @@ There is some violation of the interaction between the abstraction layers here, 
     
     And thanks to configurable nature, in `.test.env` you can set `RATE_LIMITER_ENABLED=False` , that will disable the limiter for testing environment.
 
-- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`) with optional HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers`.
+- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`) and `ErrorKey` with optional `error_key`, `error_params`, and HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers`.
     
 
 ### Config

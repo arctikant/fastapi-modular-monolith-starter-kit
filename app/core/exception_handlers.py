@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import Request
 from fastapi import status as http_status
 from fastapi.encoders import jsonable_encoder
@@ -6,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.api import GeneralException, ResponseStatus
+from app.core.api import ErrorKey, GeneralException, ResponseStatus
 from app.core.deps import logger
 
 
@@ -18,18 +20,25 @@ class ExceptionHandlers:
             content={
                 'code': ResponseStatus.VALIDATION_ERROR.value,
                 'message': 'Validation error',
+                'error_key': ErrorKey.COMMON_VALIDATION_ERROR.value,
                 'details': exc.errors() if isinstance(exc, ValidationError) else jsonable_encoder(exc.errors()),
             },
         )
 
     @staticmethod
     async def general_api_exception_handler(request: Request, exc: GeneralException):
+        content: dict[str, Any] = {
+            'code': exc.status.value,
+            'message': exc.message,
+        }
+        if exc.error_key is not None:
+            content['error_key'] = str(exc.error_key)
+        if exc.error_params is not None:
+            content['error_params'] = exc.error_params
+
         return JSONResponse(
             status_code=exc.status_code,
-            content={
-                'code': exc.status.value,
-                'message': exc.message,
-            },
+            content=content,
             headers=exc.headers,
         )
 
@@ -42,6 +51,7 @@ class ExceptionHandlers:
             content={
                 'code': ResponseStatus.ERROR.value,
                 'message': 'An internal server error occurred. Please try again later.',
+                'error_key': ErrorKey.COMMON_INTERNAL_ERROR.value,
             },
         )
 
@@ -69,6 +79,7 @@ class ExceptionHandlers:
             content={
                 'code': ResponseStatus.NOT_AUTHORIZED.value,
                 'message': 'Not authorized',
+                'error_key': ErrorKey.COMMON_NOT_AUTHORIZED.value,
             },
             headers=exc.headers,
         )
@@ -80,6 +91,7 @@ class ExceptionHandlers:
             content={
                 'code': ResponseStatus.NOT_FOUND_ERROR.value,
                 'message': exc.detail or 'The requested resource was not found.',
+                'error_key': ErrorKey.COMMON_NOT_FOUND.value,
             },
             headers=exc.headers,
         )

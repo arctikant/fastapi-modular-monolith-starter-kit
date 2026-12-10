@@ -20,6 +20,7 @@ class ResponseStatus(Enum):
     NOT_FOUND_ERROR = 1020
     NOT_AUTHORIZED = 1030
     ACTION_NOT_ALLOWED = 1031
+    RATE_LIMITED = 1032
 
 
 class ResponseMeta(BaseModel):

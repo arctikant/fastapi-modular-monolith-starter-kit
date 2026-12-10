@@ -1,6 +1,5 @@
 from collections.abc import Callable
 
-from fastapi_limiter.callback import default_callback
 from fastapi_limiter.depends import RateLimiter
 from fastapi_limiter.identifier import default_identifier
 from pyrate_limiter import (
@@ -18,7 +17,13 @@ from redis.asyncio import Redis as AsyncRedis
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.core.api.exceptions import RateLimitExceededException
 from app.core.configs import app_config
+
+
+async def default_rate_limit_callback(_request: Request, _response: Response) -> None:
+    """Default rate limit callback raising a structured RateLimitExceededException."""
+    raise RateLimitExceededException()
 
 
 class RedisBucketFactory(BucketFactory):
@@ -67,7 +72,7 @@ class ConfigurableRateLimiter(RateLimiter):
         minutes: int = 0,
         hours: int = 0,
         identifier: Callable = default_identifier,
-        callback: Callable = default_callback,
+        callback: Callable = default_rate_limit_callback,
         blocking: bool = False,
     ) -> None:
         interval_ms = (
