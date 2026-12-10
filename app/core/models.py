@@ -3,8 +3,8 @@
 # Base
 from app.core.db import BaseModel
 
-# Auth
-from app.auth.models.refresh_token import RefreshToken
-from app.auth.models.user import User
+# Account
+from app.account.models.token import Token
+from app.account.models.user import User
 
 # Import here models from your modules.

@@ -22,15 +22,27 @@ class ListParamsBuilder:
         self,
         sort: str | None = Query(None, description='Sort parameters (e.g., field1:asc,field2:desc)'),
         filters: str | None = Query(None, description='Filter parameters (e.g., field1:value1,field2:[value1,value2])'),
+        search: str | None = Query(None, description='Search query', max_length=100),
         page: int = Query(1, ge=1, description='Page number'),
         per_page: int = Query(10, ge=1, le=100, description='Items per page'),
     ) -> ListParams:
+        cleaned_search = search.strip() if isinstance(search, str) else None
+        if not cleaned_search:
+            cleaned_search = None
+
+        page_val = page if isinstance(page, int) else 1
+        per_page_val = per_page if isinstance(per_page, int) else 10
+
         return self.list_params(
-            sort=self._build_sort(sort), filters=self._build_filters(filters), page=page, per_page=per_page
+            sort=self._build_sort(sort),
+            filters=self._build_filters(filters),
+            search=cleaned_search,
+            page=page_val,
+            per_page=per_page_val,
         )
 
     def _build_sort(self, value: str | None) -> list[SortParam] | None:
-        if value is None:
+        if value is None or not isinstance(value, str):
             return None
 
         try:
@@ -48,7 +60,7 @@ class ListParamsBuilder:
         ]
 
     def _build_filters(self, value: str | None) -> list[FilterParam] | None:
-        if value is None:
+        if value is None or not isinstance(value, str):
             return None
 
         try:

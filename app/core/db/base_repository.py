@@ -3,10 +3,10 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel as BaseSchema
 from pydantic import ConfigDict, Field
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, delete, exists, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload, subqueryload
+from sqlalchemy.orm import joinedload, selectinload, subqueryload, with_expression
 
 from app.core.db.base_model import BaseModel, SoftDeleteMixin
 from app.core.db.exceptions import DatabaseException
@@ -31,6 +31,7 @@ class FilterParam(BaseSchema):
 class ListParams(BaseSchema):
     sort: list[SortParam] | None = Field(None, description='Sorting parameters')
     filters: list[FilterParam] | None = Field(None, description='Filtering parameters')
+    search: str | None = Field(None, description='Search query')
     page: int = Field(1, ge=1, description='Page number')
     per_page: int = Field(10, ge=1, le=100, description='Items per page')
 
@@ -57,21 +58,23 @@ UpdateSchemaType = TypeVar('UpdateSchemaType', bound=BaseSchema)
 
 
 class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
+    search_fields: tuple[str, ...] = ()
+
     def __init__(self, db: AsyncSession, model: type[ModelType]):
         self._db = db
         self._model = model
 
     async def get(
-            self,
-            model_id: str | int,
-            with_deleted: bool = False,
-            filters: dict[str, Any] | None = None,
-            relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+        self,
+        model_id: str | int,
+        with_deleted: bool = False,
+        filters: dict[str, Any] | None = None,
+        relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
     ) -> ModelType | None:
         if self._is_soft_deletable() and not with_deleted:
-            query = self._model.select_not_deleted().where(self._model.id == model_id) # type: ignore
+            query = self._model.select_not_deleted().where(self._model.id == model_id)  # type: ignore
         else:
-            query = select(self._model).where(self._model.id == model_id) # type: ignore
+            query = select(self._model).where(self._model.id == model_id)  # type: ignore
 
         query = self._filter(query=query, filters=filters)
         query = self._load_relations(query=query, relations=relations)
@@ -79,13 +82,46 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
 
         return result.scalars().first()
 
-    async def get_list(
-            self,
-            params: ListParams,
-            schema: type[BaseSchema] | None = None,
-            with_deleted: bool = False,
-            filters: dict[str, Any] | None = None,
-            relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+    async def first(
+        self,
+        with_deleted: bool = False,
+        filters: dict[str, Any] | None = None,
+        relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+    ) -> ModelType | None:
+        result = await self.get_list(with_deleted=with_deleted, filters=filters, relations=relations)
+
+        return result[0] if result else None
+
+    async def exists(self, with_deleted: bool = False, filters: dict[str, Any] | None = None) -> bool | None:
+        if self._is_soft_deletable() and not with_deleted:
+            query = self._model.select_not_deleted()  # type: ignore
+        else:
+            query = select(self._model)
+
+        if filters:
+            query = self._filter(query=query, filters=filters)
+
+        return await self._db.scalar(exists(query).select())
+
+    async def count(self, with_deleted: bool = False, filters: dict[str, Any] | None = None) -> int:
+        if self._is_soft_deletable() and not with_deleted:
+            query = self._model.select_not_deleted()  # type: ignore
+        else:
+            query = select(self._model)
+
+        if filters:
+            query = self._filter(query=query, filters=filters)
+
+        return await self._db.scalar(select(func.count()).select_from(query.subquery())) or 0
+
+    async def get_paginated_list(
+        self,
+        params: ListParams,
+        schema: type[BaseSchema] | None = None,
+        with_deleted: bool = False,
+        filters: dict[str, Any] | None = None,
+        relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+        expressions: list[tuple[Any, Any]] | None = None,
     ) -> PaginatedResult:
         if self._is_soft_deletable() and not with_deleted:
             query = self._model.select_not_deleted()  # type: ignore
@@ -93,24 +129,60 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             query = select(self._model)
 
         filters = self._convert_params_to_filters(params) | (filters or {})
+        if filters:
+            query = self._filter(query=query, filters=filters)
 
-        query = self._filter(query=query, filters=filters)
+        query = self._apply_search(query=query, search=params.search)
+
         query = self._load_relations(query=query, relations=relations)
+
+        if expressions:
+            for attr, expr in expressions:
+                query = query.options(with_expression(attr, expr))
+
         query = self._apply_sort_params(query=query, params=params)
 
         has_joined_loads = bool(relations and 'joined' in relations)
 
         return await self._paginate(query=query, params=params, schema=schema, has_joined_loads=has_joined_loads)
 
-    async def create(self, data: CreateSchemaType) -> ModelType:
+    async def get_list(
+        self,
+        with_deleted: bool = False,
+        filters: dict[str, Any] | None = None,
+        relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+    ) -> list[ModelType]:
+        if self._is_soft_deletable() and not with_deleted:
+            query = self._model.select_not_deleted()  # type: ignore
+        else:
+            query = select(self._model)
+
+        if filters:
+            query = self._filter(query=query, filters=filters)
+
+        query = self._load_relations(query=query, relations=relations)
+
+        result = await self._db.execute(query)
+
+        if relations and 'joined' in relations:
+            result = result.unique()
+
+        return list(result.scalars().all())
+
+    def create(self, data: CreateSchemaType) -> ModelType:
         model = self._model(**data.model_dump(exclude_unset=True, exclude_none=True))
         self._db.add(model)
 
         return model
 
-    async def update(self, model: ModelType, data: UpdateSchemaType) -> ModelType:
+    def update(self, model: ModelType, data: UpdateSchemaType) -> ModelType:
         update_data = data if isinstance(data, dict) else data.model_dump(exclude_unset=True, exclude_none=True)
         model.update(update_data)
+        self._db.add(model)
+
+        return model
+
+    def save(self, model: ModelType) -> ModelType:
         self._db.add(model)
 
         return model
@@ -130,7 +202,7 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
     async def delete_all(self, model_ids: list[int]) -> None:
         await self._db.execute(delete(self._model).where(self._model.id.in_(model_ids)))  # type: ignore
 
-    async def refresh(self, model: ModelType, attribute_names: list[str]) -> None:
+    async def refresh(self, model: ModelType, attribute_names: list[str] | None = None) -> None:
         await self._db.refresh(model, attribute_names=attribute_names)
 
     async def flush(self) -> None:
@@ -154,6 +226,21 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
 
         return query
 
+    def _apply_search(self, query: Select, search: str | None) -> Select:
+        if not search or not self.search_fields:
+            return query
+
+        escaped = search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        conditions = [
+            getattr(self._model, field).ilike(f'%{escaped}%', escape='\\')
+            for field in self.search_fields
+            if hasattr(self._model, field)
+        ]
+        if conditions:
+            query = query.where(or_(*conditions))
+
+        return query
+
     def _convert_params_to_filters(self, params: ListParams) -> dict[str, Any]:
         return {item.field: item.value for item in params.filters} if params.filters else {}
 
@@ -166,11 +253,11 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         return query
 
     async def _paginate(
-            self,
-            query: Select,
-            params: ListParams,
-            has_joined_loads: bool,
-            schema: type[BaseSchema] | None = None,
+        self,
+        query: Select,
+        params: ListParams,
+        has_joined_loads: bool,
+        schema: type[BaseSchema] | None = None,
     ) -> PaginatedResult[BaseSchema]:
         total = await self._db.scalar(select(func.count()).select_from(query.subquery()))
 
@@ -187,16 +274,16 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
 
         return PaginatedResult(
             items=items,  # type: ignore
-            pagination=Pagination(total=total, page=params.page, per_page=params.per_page),  # type: ignore
+            pagination=Pagination(total=total or 0, page=params.page, per_page=params.per_page),
         )
 
     def _is_soft_deletable(self) -> bool:
         return issubclass(self._model, SoftDeleteMixin)
 
     def _load_relations(
-            self,
-            query: Select,
-            relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
+        self,
+        query: Select,
+        relations: dict[Literal['select', 'joined', 'subquery'], list[str]] | None = None,
     ) -> Select:
         if relations:
             for strategy, rels in relations.items():

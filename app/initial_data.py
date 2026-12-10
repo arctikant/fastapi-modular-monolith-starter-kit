@@ -1,24 +1,24 @@
 import asyncio
 
-from app.auth.config import auth_config
-from app.auth.dependencies.repositories import get_user_repository
-from app.auth.models.user import UserStatus
-from app.auth.repositories.user import UserRepository
-from app.auth.schemas.user import UserCreate
+from app.account.config import account_config
+from app.account.dependencies.repositories import get_user_repository
+from app.account.models.user import UserStatus
+from app.account.repositories.user import UserRepository
+from app.account.schemas.user import UserCreate
 from app.core.db import get_session
 from app.core.deps import logger
 
 
 async def create_first_user(user_repo: UserRepository) -> None:
-    user = await user_repo.get_by_email(auth_config.FIRST_USER_EMAIL)
+    user = await user_repo.get_by_email(account_config.FIRST_USER_EMAIL)
     if not user:
         user_data = UserCreate(
             username='Admin',
-            email=auth_config.FIRST_USER_EMAIL,
-            password=auth_config.FIRST_USER_PASSWORD,
+            email=account_config.FIRST_USER_EMAIL,
+            password=account_config.FIRST_USER_PASSWORD,
             status_id=UserStatus.ACTIVE,
         )
-        await user_repo.create(user_data)
+        user_repo.create(user_data)
         await user_repo.commit()
 
 

@@ -1,7 +1,7 @@
 import factory
 
-from app.auth.models.user import User, UserStatus
-from app.auth.security import generate_hash
+from app.account.models.user import User, UserStatus
+from app.account.security import generate_hash
 from tests.factories.async_alchemy_factory import AsyncSQLAlchemyModelFactory
 
 

@@ -30,6 +30,7 @@ class ExceptionHandlers:
                 'code': exc.status.value,
                 'message': exc.message,
             },
+            headers=exc.headers,
         )
 
     @staticmethod
@@ -58,6 +59,7 @@ class ExceptionHandlers:
                 'code': ResponseStatus.ERROR.value,
                 'message': str(exc.detail),
             },
+            headers=exc.headers,
         )
 
     @staticmethod
@@ -68,6 +70,7 @@ class ExceptionHandlers:
                 'code': ResponseStatus.NOT_AUTHORIZED.value,
                 'message': 'Not authorized',
             },
+            headers=exc.headers,
         )
 
     @staticmethod
@@ -78,6 +81,7 @@ class ExceptionHandlers:
                 'code': ResponseStatus.NOT_FOUND_ERROR.value,
                 'message': exc.detail or 'The requested resource was not found.',
             },
+            headers=exc.headers,
         )
 
     @staticmethod

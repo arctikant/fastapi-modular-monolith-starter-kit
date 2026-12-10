@@ -6,8 +6,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.auth.models.refresh_token import RefreshToken
-from app.auth.models.user import User
+from app.account.models.token import Token
+from app.account.models.user import User
 from app.core.configs import app_config
 from app.core.db.session import engine
 from app.core.models import BaseModel
@@ -39,7 +39,7 @@ async def db(db_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
 
     async with async_session() as session:
         yield session
-        await session.execute(delete(RefreshToken))
+        await session.execute(delete(Token))
         await session.execute(delete(User))
         # Add here tables to refresh for each test
         await session.commit()

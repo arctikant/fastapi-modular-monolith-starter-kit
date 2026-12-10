@@ -39,6 +39,9 @@ class AppConfig(BaseConfig):
     BACKEND_CORS_ORIGINS: Annotated[list[AnyUrl] | str, BeforeValidator(BaseConfig._parse_list)] = []
     RATE_LIMITER_ENABLED: bool = True
 
+    FRONTEND_VERIFY_EMAIL_SUCCESS_URL: str = 'http://localhost:3000/verify-email/success'
+    FRONTEND_VERIFY_EMAIL_FAILURE_URL: str = 'http://localhost:3000/verify-email/failure'
+
     POSTGRES_SERVER: str = ''
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str = ''

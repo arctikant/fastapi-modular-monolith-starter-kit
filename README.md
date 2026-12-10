@@ -29,7 +29,7 @@ The project emphasizes the modern approaches and best practices for creation of 
 
 - `app.core.db.BaseModel` - implements general model logic. All custom models should inherit it. `BaseModel` itself inherits from `sqlalchemy.orm.DeclarativeBase`.
 - `app.core.db.SoftDeleteMixin` - implements soft delete functionality. To add soft delete logic for your particular model you just need to inherit `SoftDeleteMixin`.
-- `app.core.db.BaseRepository` - implements general CRUD operations as well as list retrieval with sorting, filtering `app.core.db.ListParams` and pagination `app.core.db.PaginatedResult`.
+- `app.core.db.BaseRepository` - implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) as well as paginated list retrieval (`get_paginated_list`) with sorting, filtering, and search (`search_fields` + `app.core.db.ListParams`) returning `app.core.db.PaginatedResult`. Note that `create()`, `update()`, and `save()` are synchronous stage operations, while `commit()`, `flush()`, and `delete()` are async.
 - `DBSessionDep` form `app.core.deps dependency` should be used to retrieve `sqlalchemy.ext.asyncio.AsyncSession` from FastAPI DI system.
 - All models must be imported in `app/core/models.py`, so Alembic will be able to see and work with them.
 
@@ -44,7 +44,7 @@ There is some violation of the interaction between the abstraction layers here, 
     ```python
     async def delete(self, user_id: int | None = None, user: User | None = None) -> None:
         ...
-        await self._refresh_token_repository.delete_by_user_id(user_id)
+        await self._token_repository.delete_by_user_id(user_id)
         await self._user_repository.delete(model_id=user_id, model=user)
         await self._user_repository.commit()
         ...
@@ -60,13 +60,13 @@ There is some violation of the interaction between the abstraction layers here, 
 
 **Key Notes:**
 
-- `APIRouter` from `fastapi` should be used to group related routes together. They should be placed into separate files located in `routes.v<api-version>` of your modules. For example: `app.auth.routes.v1.users.py` .
+- `APIRouter` from `fastapi` should be used to group related routes together. They should be placed into separate files located in `routes.v<api-version>` of your modules. For example: `app.account.routes.v1.users.py` .
     
-- Each module has a top level router, which combines all group routers in one main router. For example: `app.auth.routers.py` .
+- Each module has a top level router, which combines all group routers in one main router. For example: `app.account.routers.py` .
     
-- Top level router from each module should be registered in the app router in `app.core.routers.py`
+- Top level router from each module should be registered in the app router in `app.core.routers.py` with its module prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
     
-- `app.core.api.ListParamsBuilder` - dependency, that parse and build the list request parameters. It uses `app.core.db.ListParams`, `app.core.db.SortParam` , `app.core.db.FilterParam` Pydantic models. So we can extend them and customize validation rules. For example in `app.auth.schemas.user.py`:
+- `app.core.api.ListParamsBuilder` - dependency, that parses and builds the list request parameters (sorting, filtering, pagination, and trimmed `search` query string). It uses `app.core.db.ListParams`, `app.core.db.SortParam` , `app.core.db.FilterParam` Pydantic models. So we can extend them and customize validation rules. For example in `app.account.schemas.user.py`:
     
     ```python
     from app.core.db import FilterParam, ListParams, SortParam
@@ -85,7 +85,7 @@ There is some violation of the interaction between the abstraction layers here, 
     Then we create instance of `app.core.api.ListParamsBuilder` and use it in path operation function:
     
     ```python
-    from app.auth.schemas.user import UserFilterParam, UserListParams, UserResponse, UserSortParam
+    from app.account.schemas.user import UserFilterParam, UserListParams, UserResponse, UserSortParam
     from app.core.api import ListParamsBuilder, PaginatedResponse
     
     list_params_builder = ListParamsBuilder(UserListParams, UserSortParam, UserFilterParam)
@@ -117,6 +117,8 @@ There is some violation of the interaction between the abstraction layers here, 
     ```
     
     And thanks to configurable nature, in `.test.env` you can set `RATE_LIMITER_ENABLED=False` , that will disable the limiter for testing environment.
+
+- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`) with optional HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers`.
     
 
 ### Config
@@ -143,10 +145,10 @@ I found it really useful to separate action access logic and action logic itself
 In your `app.our_module.policies.users.py` :
 
 ```python
-from app.auth.deps import ActiveUser
-from app.auth.exceptions import ActionNotAllowed
+from app.account import ActiveUser
+from app.account.exceptions import ActionNotAllowed
 
-async def can_update(user: ActiveUser) bool:
+async def can_update(user: ActiveUser) -> bool:
     # Any logic we need to restrict access to this action.
     if not user.is_admin:
         raise ActionNotAllowed("You don't have permission to update the user")
@@ -165,7 +167,7 @@ async def update(user_id: int) -> None:
 As you can see, the FastAPI DI system allows us to easily and quite elegantly add these checks to our routes. Also we can use it anywhere in our code, for example in your services. We just have to pass the necessary parameters in our function:
 
 ```python
-from app.auth.exceptions import ActionNotAllowed
+from app.account.exceptions import ActionNotAllowed
 
 async def update_status(user_id: int, status_id: UserStatus) -> User:
     user = await self.get(user_id)
@@ -185,12 +187,12 @@ This approach allows us to keep our action access logic in a single place and re
 It would be great to create a single entry point for all external sync calls to our module. I suggest we call it Gateway. If we need to call some actions from our module, we should do it through the Gateway. So, first, we create interface which we will use in our dependency and show everyone outside the module:
 
 ```python
-from app.auth.schemas.user import UserDTO
+from app.account.schemas.user import UserDTO
 from app.core.db import ListParams, PaginatedResult
 
-class AuthGatewayInterface(ABC):
+class AccountGatewayInterface(ABC):
     @abstractmethod
-    async def get_user(self, user_id: int) -> UserDTO:
+    async def get_user(self, user_id: int) -> UserDTO | None:
         """
         Returns User model by given user_id.
         """
@@ -208,13 +210,13 @@ class AuthGatewayInterface(ABC):
 Next, we have to implement it:
 
 ```python
-from app.auth.services.user import UserService
+from app.account.services.user import UserService
 
-class AuthGateway(AuthGatewayInterface):
+class AccountGateway(AccountGatewayInterface):
     def __init__(self, user_service: UserService) -> None:
         self._user_service = user_service
 
-    async def get_user(self, user_id: int) -> UserDTO:
+    async def get_user(self, user_id: int) -> UserDTO | None:
         user = await self._user_service.get(user_id)
 
         return UserDTO(**user.to_dict()) if user else None
@@ -225,32 +227,32 @@ class AuthGateway(AuthGatewayInterface):
 
 We can use our dependencies here, because it will be a dependency itself and the FastAPI DI system will resolve everything for us.
 
-Then, we can create function that will be responsible for creating an instance of our `AuthGateway` and define the dependency:
+Then, we can create function that will be responsible for creating an instance of our `AccountGateway` and define the dependency:
 
 ```python
-from app.auth.gateway import AuthGateway as AuthGatewayClass
-from app.auth.gateway import AuthGatewayInterface
-from app.auth.services.user import UserService as UserServiceClass
+from app.account.gateway import AccountGateway as AccountGatewayClass
+from app.account.gateway import AccountGatewayInterface
+from app.account.services.user import UserService as UserServiceClass
 
-async def get_gateway(user_service: Annotated[UserServiceClass, Depends(get_user_service)]) -> AuthGatewayInterface:
-    return AuthGatewayClass(user_service=user_service)
+async def get_gateway(user_service: Annotated[UserServiceClass, Depends(get_user_service)]) -> AccountGatewayInterface:
+    return AccountGatewayClass(user_service=user_service)
     
-AuthGateway = Annotated[AuthGatewayInterface, Depends(get_gateway)]
+AccountGateway = Annotated[AccountGatewayInterface, Depends(get_gateway)]
 ```
 
 In `__init__.py` of any module we explicitly define what we want to expose from it.
 
 ```python
-from app.auth.deps import CurrentUser, ActiveUser, AuthGateway
-from app.auth.events import UserCreated, UserDeleted
-from app.auth.schemas.user import UserDTO
-from app.auth.routers import router_v1
+from app.account.dependencies.services import ActiveUser, AccountGateway, CurrentUser
+from app.account.events import UserCreated, UserDeleted
+from app.account.schemas.user import UserDTO
+from app.account.routers import router_v1
 
 __all__ = [
     'router_v1',
     'CurrentUser',
     'ActiveUser',
-    'AuthGateway',
+    'AccountGateway',
     'UserDTO',
     'UserCreated',
     'UserDeleted'
@@ -260,16 +262,16 @@ __all__ = [
 And finally in any other module we can retrieve it from FastAPI DI system and make a call:
 
 ```python
-from app.auth import AuthGateway
+from app.account import AccountGateway
 
 @router.get('/comments/{comment_id}')
-async def get(auth_gateway: AuthGateway) -> Response:
+async def get(account_gateway: AccountGateway) -> Response:
     ...
-    user = auth_gateway.get_user(user_id)
+    user = await account_gateway.get_user(user_id)
     ...
 ```
 
-In such a project structure, the module should expose only dependencies, entity DTOs, events and routers. It would be a more clear approach if we could expose only `AuthGateway` dependency to keep all external logic of our module in one place, but I want to leverage the power of the FastAPI DI system, so I also expose `ActiveUser` and `CurrentUser` dependencies. But we will still do all external call to our module through one entry point - our Gateway.
+In such a project structure, the module should expose only dependencies, entity DTOs, events and routers. It would be a more clear approach if we could expose only `AccountGateway` dependency to keep all external logic of our module in one place, but I want to leverage the power of the FastAPI DI system, so I also expose `ActiveUser` and `CurrentUser` dependencies. But we will still do all external call to our module through one entry point - our Gateway.
 
 My preference is not to maximize the level of abstraction wherever we can, but to strike a healthy balance between the level of abstraction and simplicity. The main thing is that the chosen approach should meet our specific needs for the project and allow us to easily refactor and scale our code in the long run.
 
@@ -443,12 +445,13 @@ An email template class example:
 from app.core.services.mail import BaseTemplate
 
 class UserRegistration(BaseTemplate):
-    def __init__(self, username: str, project_name: str):
+    def __init__(self, username: str, project_name: str, link: str):
         self.username = username
         self.project_name = project_name
+        self.link = link
         
     def _get_dir(self) -> Path:
-        return Path('app/auth/emails/views')
+        return Path('app/account/emails/views')
 
     def _get_name(self) -> str:
         return 'user_registration.html'
@@ -456,10 +459,11 @@ class UserRegistration(BaseTemplate):
 
 And HTML template `user_registration.html`:
 
-```python
+```html
 <h1> Hello {{ username }}!</h1>
 
 <p>You have successfully registered on <b>{{ project_name }}</b>.</p>
+<p>To finish registration process, please follow this link: <a href="{{ link }}">Finish Registration</a></p>
 <p>Thank you and welcome to your new account!</p>
 ```
 
@@ -473,11 +477,11 @@ from app.core.deps import MailServiceDep
 async def index(mail_service: MailServiceDep) -> Response:
     ...
     email_data = EmailData(subject='Successful registration', recipient=user.email)
-    template = UserRegistration(username=user.username, project_name=app_config.PROJECT_NAME)
-    self._mail.send(template=template, email_data=email_data)
+    template = UserRegistration(username=user.username, project_name=app_config.PROJECT_NAME, link=link)
+    await mail_service.send(template=template, email_data=email_data)
     
     # Or to send on background using QueueService
-    self._mail.queue(template=template, email_data=email_data)
+    await mail_service.queue(template=template, email_data=email_data)
 ```
 
 ### Logging service
@@ -502,7 +506,7 @@ await logger.a_info('Something happened')
 
 ## Modules
 
-### **Authorization**/**Authentication** module.
+### **Account** (**Authorization**/**Authentication**) module.
 
 **Used:**
 
@@ -512,26 +516,33 @@ await logger.a_info('Something happened')
 **Key Notes**:
 
 - Login endpoint:
-    - **POST** `/auth/login`.
-- Registration endpoint:
-    - **POST** `/auth/register`.
+    - **POST** `/account/auth/login`.
+- Registration & email verification endpoints:
+    - **POST** `/account/auth/register`.
+    - **GET** `/account/auth/verify-email`
+    - **POST** `/account/auth/resend-verification-email`
 - Tokens refreshing endpoint:
-    - **POST** `/auth/refresh-token`.
+    - **POST** `/account/auth/refresh-token`.
 - Password restoration endpoints:
-    - **POST** `/auth/restore-password`
-    - **POST**`/auth/reset-password`
+    - **POST** `/account/auth/restore-password`
+    - **POST** `/account/auth/reset-password`
 - Users CRUD endpoints:
-    - **GET** `/users?sort=id:desc,username:asc&page=1&per_page=3&filters=id:[1,2]`
-    - **GET** `/users/2`
-- Profile CRUD endpoints:
-    - **GET** `/profile`
-    - **PATCH** `/profile`
-    - **DEL** `/profile`
+    - **GET** `/account/users?sort=id:desc,username:asc&page=1&per_page=3&filters=id:[1,2]`
+    - **GET** `/account/users/2`
+- Profile CRUD & verification endpoints:
+    - **GET** `/account/profile`
+    - **PATCH** `/account/profile` (supports username, email change via pending verification, `cancel_pending_email`, and password change verified with `current_password`)
+    - **POST** `/account/profile/resend-verification`
+    - **DEL** `/account/profile`
 - Dependencies `CurrentUser` and `ActiveUser` should be used for retrieving current user by access_token in headers in path operation function.
-- Gateway dependency `AuthGateway` provides centralized access to the module functions.
+- Gateway dependency `AccountGateway` provides centralized access to the module functions.
 - Module provides basic events `UserCreated`, `UserDeleted` on which any module can subscribe.
 
-Auth module implements basic authorization/authentication logic based on JWT tokens. It is located in the `app.auth` directory. In `app.auth.__init__.py` we can find what is explicitly exposed from the module and what can be used to communicate with it.
+Account module implements basic authorization/authentication, email verification, and profile management logic based on JWT access tokens and DB-backed tokens. It is located in the `app.account` directory. In `app.account.__init__.py` we can find what is explicitly exposed from the module and what can be used to communicate with it.
+
+- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED` and confirm their address via `GET /account/auth/verify-email`, which redirects to `FRONTEND_VERIFY_EMAIL_SUCCESS_URL` or `FRONTEND_VERIFY_EMAIL_FAILURE_URL`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`.
+- **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /account/profile/resend-verification`); changing `password` requires `current_password` verification.
+- **Unified DB-backed tokens:** `account_tokens` stores hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified against the full token hash).
 
 ## Development Environment and Tooling
 
@@ -553,14 +564,16 @@ Auth module implements basic authorization/authentication logic based on JWT tok
 4. Run server `docker compose up -d`
 
 **Check the app logs**
-- `docker compose logs app`
+- `docker compose logs web`
 
 **Install dependencies locally**
 - `uv sync --extra dev`
 
 **Create Alembic migrations locally**
 
-- `docker compose exec web alembic revision --autogenerate -m "create some table."`
+- `docker compose exec web alembic upgrade head` - to upgrade to the latest migration
+- `docker compose exec web alembic downgrade -1` - to revert latest migration
+- `docker compose exec web alembic revision --autogenerate -m "create some table."`  - to create a new migration
 
 ### Static code analyzers, linters and formatters
 
@@ -609,7 +622,7 @@ Auth module implements basic authorization/authentication logic based on JWT tok
 
 - `docker compose exec web pytest` to run all tests.
 - `docker compose exec web pytest -v -s` to run tests with extended info and stdout.
-- `docker compose exec web pytest tests/auth/unit/repositories/test_user.py` to run tests from specific file.
+- `docker compose exec web pytest tests/account/unit/repositories/test_user.py` to run tests from specific file.
 
 **Coverage**
 

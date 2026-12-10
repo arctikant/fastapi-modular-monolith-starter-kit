@@ -29,3 +29,19 @@ class TestListParamsBuilder:
 
         assert result.page == 5
         assert result.per_page == 17
+        assert result.search is None
+
+    def test_search_parameter_handling(self):
+        builder = ListParamsBuilder()
+
+        # Valid search with leading/trailing whitespace
+        result = builder(search='  spanish  ')
+        assert result.search == 'spanish'
+
+        # 1+ character search is valid
+        assert builder(search='a').search == 'a'
+
+        # Empty or whitespace-only is sanitized to None
+        assert builder(search=' ').search is None
+        assert builder(search='').search is None
+        assert builder(search=None).search is None
