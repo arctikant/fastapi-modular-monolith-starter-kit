@@ -133,7 +133,7 @@ class TestAuthService:
         assert event_arg.email == user_data.email
         assert event_arg.username == user_data.username
 
-        result = await db.execute(select(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(User).where(User.email == user_data.email))
         registered = result.scalars().first()
 
         assert registered
@@ -297,7 +297,7 @@ class TestAuthService:
 
         await auth_service.reset_password(template_arg.token, '11111111')
 
-        user_result = await db.execute(select(User).where(User.email == user.email))  # type: ignore
+        user_result = await db.execute(select(User).where(User.email == user.email))
         updated = user_result.scalars().first()
 
         assert updated

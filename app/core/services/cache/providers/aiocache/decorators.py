@@ -35,10 +35,11 @@ class AioCachedDecorator:
 
     def _build_key(self, func: Callable, *args, **kwargs) -> str:
         # Combine function name, args, and kwargs into a single dictionary
-        key_data = {'func': func.__name__, 'args': args, 'kwargs': kwargs}
+        func_name = getattr(func, '__name__', str(func))
+        key_data = {'func': func_name, 'args': args, 'kwargs': kwargs}
 
         # Convert the dictionary to a JSON string and create a hash
         json_str = json.dumps(key_data, sort_keys=True)
         hash_str = hashlib.md5(json_str.encode()).hexdigest()
 
-        return f'{func.__name__}:{hash_str}'
+        return f'{func_name}:{hash_str}'

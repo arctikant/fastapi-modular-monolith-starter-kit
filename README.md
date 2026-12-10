@@ -580,11 +580,11 @@ Account module implements basic authorization/authentication, email verification
 **Used:**
 
 - Linter and code formatter: [Ruff](https://docs.astral.sh/ruff)
-- Type checker: [mypy](https://mypy-lang.org)
+- Type checker: [ty](https://docs.astral.sh/ty)
 
 **Key Notes:**
-- `Ruff` helps to follow the best code style practices, while `mypy` ensures that all types are used properly.
-- We can customize configuration for `Ruff` and `mypy` in `pyproject.toml`
+- `Ruff` helps to follow the best code style practices, while `ty` ensures that all types are used properly.
+- We can customize configuration for `Ruff` and `ty` in `pyproject.toml`
 
 **Ruff**
 
@@ -592,9 +592,9 @@ Account module implements basic authorization/authentication, email verification
 - `ruff check --fix .` to check and fix
 - `ruff format .` to format
 
-**mypy**
+**ty**
 
-- `mypy .` to check typing
+- `ty check` to check typing
 
 ### Testing
 

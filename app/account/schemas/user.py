@@ -47,11 +47,11 @@ class PasswordResetRequest(BaseModel):
 
 
 class UserSortParam(SortParam):
-    field: Literal['id', 'username', 'status_id', 'created_at']
+    field: Literal['id', 'username', 'status_id', 'created_at']  # ty: ignore[incompatible-mutable-override]
 
 
 class UserFilterParam(FilterParam):
-    field: Literal['id', 'username', 'status_id']
+    field: Literal['id', 'username', 'status_id']  # ty: ignore[incompatible-mutable-override]
 
 
 class UserListParams(ListParams):

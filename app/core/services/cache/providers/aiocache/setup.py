@@ -1,4 +1,6 @@
-from aiocache import caches
+from typing import cast
+
+from aiocache import BaseCache, caches
 
 from app.core.configs import app_config
 
@@ -13,4 +15,4 @@ caches.set_config(
         }
     }
 )
-cache_provider = caches.get('default')
+cache_provider: BaseCache = cast(BaseCache, caches.get('default'))

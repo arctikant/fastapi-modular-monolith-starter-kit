@@ -62,7 +62,7 @@ class TestUserRepository:
         repo.create(user_data)
         await repo.commit()
 
-        result = await db.execute(select(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(User).where(User.email == user_data.email))
         created = result.scalars().first()
 
         assert created
@@ -76,7 +76,7 @@ class TestUserRepository:
             repo.create(user_data)
             await repo.commit()
 
-        result = await db.execute(select(count()).select_from(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(count()).select_from(User).where(User.email == user_data.email))
         assert result.scalar_one() == 1
 
     async def test_update(self, db: AsyncSession, faker: Faker, repo: UserRepository) -> None:

@@ -13,11 +13,11 @@ class OmitIfNone:
 
 
 class ResponseStatus(Enum):
-    SUCCESS: int = 0
-    ERROR: int = 1000
-    INVALID_INPUT: int = 1010
-    VALIDATION_ERROR: int = 1011
-    NOT_FOUND_ERROR: int = 1020
+    SUCCESS = 0
+    ERROR = 1000
+    INVALID_INPUT = 1010
+    VALIDATION_ERROR = 1011
+    NOT_FOUND_ERROR = 1020
     NOT_AUTHORIZED = 1030
     ACTION_NOT_ALLOWED = 1031
 

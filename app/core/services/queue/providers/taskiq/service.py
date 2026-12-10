@@ -15,7 +15,10 @@ class TaskiqQueueService(QueueServiceInterface):
         self._broker = broker
 
     async def push(self, task: type[BaseTask], data: dict[str, Any]) -> Any:
-        task_instance = await self._broker.find_task(task.get_name()).kiq(**data)  # type: ignore[union-attr]
+        task_obj = self._broker.find_task(task.get_name())
+        if task_obj is None:
+            raise ValueError(f'Task {task.get_name()} not found')
+        task_instance = await task_obj.kiq(**data)
 
         return task_instance.task_id
 

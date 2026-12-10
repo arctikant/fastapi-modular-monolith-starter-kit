@@ -306,7 +306,7 @@ class TestAuthRouter:
 
         assert Validator(schema).validate(body)
 
-        result = await db.execute(select(count()).select_from(User).where(User.email == 'username@test.com'))  # type: ignore
+        result = await db.execute(select(count()).select_from(User).where(User.email == 'username@test.com'))
         assert result.scalar_one() == 1
 
     async def test_user_cant_register_when_disabled(self, client: AsyncClient) -> None:

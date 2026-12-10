@@ -222,7 +222,7 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
                 if isinstance(value, list):
                     query = query.where(getattr(self._model, field).in_(value))
                 else:
-                    query = query.where(getattr(self._model, field) == value)  # type: ignore
+                    query = query.where(getattr(self._model, field) == value)
 
         return query
 
@@ -273,7 +273,7 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             items = [schema.model_validate(item) for item in items]
 
         return PaginatedResult(
-            items=items,  # type: ignore
+            items=items,
             pagination=Pagination(total=total or 0, page=params.page, per_page=params.per_page),
         )
 

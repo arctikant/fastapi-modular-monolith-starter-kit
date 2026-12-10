@@ -194,7 +194,7 @@ class TestBaseRepository:
         repo.create(user_data)
         await repo.commit()
 
-        result = await db.execute(select(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(User).where(User.email == user_data.email))
         created = result.scalars().first()
 
         assert created
@@ -252,12 +252,12 @@ class TestBaseRepository:
         )
         repo.create(user_data)
 
-        result = await db.execute(select(count()).select_from(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(count()).select_from(User).where(User.email == user_data.email))
         assert result.scalar_one() == 0
 
         await repo.commit()
 
-        result = await db.execute(select(User).where(User.email == user_data.email))  # type: ignore
+        result = await db.execute(select(User).where(User.email == user_data.email))
         created = result.scalars().first()
 
         assert created
