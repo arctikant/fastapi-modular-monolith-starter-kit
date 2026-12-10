@@ -15,8 +15,8 @@ wait_seconds = 5
 @retry(
     stop=stop_after_attempt(max_tries),
     wait=wait_fixed(wait_seconds),
-    before=before_log(logger, logging.INFO),  # type: ignore
-    after=after_log(logger, logging.INFO),  # type: ignore
+    before=before_log(logger, logging.INFO),
+    after=after_log(logger, logging.INFO),
 )
 async def init(db: AsyncSession) -> None:
     try:

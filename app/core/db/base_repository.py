@@ -1,5 +1,5 @@
-from enum import Enum
-from typing import Any, Generic, Literal, TypeVar
+from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel as BaseSchema
 from pydantic import ConfigDict, Field
@@ -13,7 +13,7 @@ from app.core.db.exceptions import DatabaseException
 from app.core.services.log import get_log_service
 
 
-class SortOrder(str, Enum):
+class SortOrder(StrEnum):
     asc = 'asc'
     desc = 'desc'
 
@@ -42,22 +42,14 @@ class Pagination(BaseSchema):
     per_page: int
 
 
-T = TypeVar('T')
-
-
-class PaginatedResult(BaseSchema, Generic[T]):
+class PaginatedResult[T](BaseSchema):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     items: list[T]
     pagination: Pagination
 
 
-ModelType = TypeVar('ModelType', bound=BaseModel)
-CreateSchemaType = TypeVar('CreateSchemaType', bound=BaseSchema)
-UpdateSchemaType = TypeVar('UpdateSchemaType', bound=BaseSchema)
-
-
-class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
+class BaseRepository[ModelType: BaseModel, CreateSchemaType: BaseSchema, UpdateSchemaType: BaseSchema]:
     search_fields: tuple[str, ...] = ()
 
     def __init__(self, db: AsyncSession, model: type[ModelType]):

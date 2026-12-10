@@ -4,11 +4,11 @@ import redis.asyncio as redis
 from fastapi import FastAPI
 from fastapi_events.handlers.local import local_handler
 from fastapi_events.middleware import EventHandlerASGIMiddleware
-from fastapi_limiter import FastAPILimiter
 from starlette.middleware.cors import CORSMiddleware
 
 # This import is necessary to proper loading of listeners
 from app.core import listeners  # noqa: F401
+from app.core.api import ConfigurableRateLimiter
 from app.core.configs import app_config
 from app.core.exception_handlers import ExceptionHandlers
 from app.core.middlewares import LoggingMiddleware
@@ -18,10 +18,11 @@ from app.core.routers import router_v1
 # Make necessary actions on app startup and shutdown
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):  # noqa: ARG001
-    # Initialization and shutdown of FastAPILimiter with redis backend
+    # Initialization and shutdown of ConfigurableRateLimiter with redis backend
     redis_client = redis.from_url(app_config.redis_url)
-    await FastAPILimiter.init(redis_client)
+    ConfigurableRateLimiter.init(redis_client)
     yield
+    ConfigurableRateLimiter.close()
     await redis_client.aclose()
 
 

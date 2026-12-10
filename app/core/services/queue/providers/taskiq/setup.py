@@ -8,5 +8,6 @@ broker: AsyncBroker
 if app_config.ENVIRONMENT == 'testing':
     broker = InMemoryBroker()
 else:
-    broker = ListQueueBroker(url=app_config.QUEUE_REDIS_BROKER_URL)
+    # Redis>=7/8 defaults socket_timeout to 5s, which aborts Taskiq's blocking BRPOP listen().
+    broker = ListQueueBroker(url=app_config.QUEUE_REDIS_BROKER_URL, socket_timeout=None)
     broker.with_result_backend(RedisAsyncResultBackend(app_config.QUEUE_REDIS_RESULT_BACKEND))

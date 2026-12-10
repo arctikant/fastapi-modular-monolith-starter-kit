@@ -14,7 +14,7 @@ class ExceptionHandlers:
     @staticmethod
     async def validation_exception_handler(request: Request, exc: RequestValidationError | ValidationError):
         return JSONResponse(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
                 'code': ResponseStatus.VALIDATION_ERROR.value,
                 'message': 'Validation error',

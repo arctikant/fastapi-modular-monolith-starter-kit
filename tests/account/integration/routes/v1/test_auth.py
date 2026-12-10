@@ -335,7 +335,7 @@ class TestAuthRouter:
         )
         body = response.json()
 
-        assert response.status_code == http_status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
         assert body['code'] == ResponseStatus.VALIDATION_ERROR.value
 
     async def test_user_can_reset_password(self, client: AsyncClient, db: AsyncSession) -> None:

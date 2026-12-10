@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Any, Generic, TypeVar
+from typing import Annotated, Any
 
 from pydantic import BaseModel, model_serializer
 
@@ -26,10 +26,7 @@ class ResponseMeta(BaseModel):
     pagination: Pagination
 
 
-T = TypeVar('T')
-
-
-class Response(BaseModel, Generic[T]):
+class Response[T](BaseModel):
     code: ResponseStatus = ResponseStatus.SUCCESS
     message: str | None = None
     data: Annotated[T | None, OmitIfNone()] = None
@@ -42,11 +39,11 @@ class Response(BaseModel, Generic[T]):
     @model_serializer
     def _serialize(self):
         omit_if_none_fields = {
-            k for k, v in self.model_fields.items() if any(isinstance(m, OmitIfNone) for m in v.metadata)
+            k for k, v in type(self).model_fields.items() if any(isinstance(m, OmitIfNone) for m in v.metadata)
         }
 
         return {k: v for k, v in self if k not in omit_if_none_fields or v is not None}
 
 
-class PaginatedResponse(Response, Generic[T]):
+class PaginatedResponse[T](Response[T]):
     meta: Annotated[ResponseMeta | None, OmitIfNone()] = None

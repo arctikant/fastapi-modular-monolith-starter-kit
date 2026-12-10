@@ -42,7 +42,7 @@ class AuthService:
             )
 
         access_token = security.generate_access_token(
-            data={'sub': user.id},
+            data={'sub': str(user.id)},
             expires_delta=timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES),
         )
         refresh_token_data = await self._upsert_refresh_token(user=user)
@@ -69,7 +69,7 @@ class AuthService:
 
         user = token_instance.user
         access_token = security.generate_access_token(
-            data={'sub': user.id},
+            data={'sub': str(user.id)},
             expires_delta=timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES),
         )
         refresh_token_data = await self._upsert_refresh_token(token=token_instance, user=user)

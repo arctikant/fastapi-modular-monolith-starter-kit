@@ -21,6 +21,8 @@ def verify_hash(data: str, hashed_data: str | None) -> bool:
 
 def generate_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
+    if 'sub' in to_encode and to_encode['sub'] is not None:
+        to_encode['sub'] = str(to_encode['sub'])
 
     if expires_delta:
         expires = datetime.now(UTC) + expires_delta
