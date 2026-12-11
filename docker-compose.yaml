@@ -112,7 +112,6 @@ services:
 volumes:
   postgres_data:
   redis-data:
-  venv_data:
   rustfs_data:
 
 networks:
