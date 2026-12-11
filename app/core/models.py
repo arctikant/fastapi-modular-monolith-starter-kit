@@ -2,6 +2,7 @@
 
 # Base
 from app.core.db import BaseModel
+from app.core.jobs.models import Job
 
 # Account
 from app.account.models.token import Token

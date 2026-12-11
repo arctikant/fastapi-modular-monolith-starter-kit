@@ -425,6 +425,22 @@ async def index(queue_service: QueueServiceDep) -> Response:
     )
 ```
 
+### Background jobs
+
+**Used:**
+
+- Persistent job tracking table: `core_jobs` (`app.core.jobs.models.Job`)
+- JSONB metadata updates and active-job queries: `JobRepository`
+
+**Key Notes:**
+
+- `app.core.jobs` provides DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
+- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and the project's `JobType` enum live in `app/core/jobs/enums.py`. Register application job types in `JobType` (or any custom `IntEnum`).
+- `JobService` is injected into routes/services via `JobServiceDep` (from `app.core.jobs.deps`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
+- `job_service.start_job(...)` creates a `PENDING` job record and pushes the `BaseTask` onto `QueueService` with `job_id`, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
+- Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
+- Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to the authenticated user).
+
 ### Mail service
 
 **Used:**

@@ -1,5 +1,5 @@
 from app.core.api.controlled_rate_limiter import ConfigurableRateLimiter
-from app.core.api.error_keys import ErrorKey
+from app.core.api.error_keys import ErrorKey, JobErrorKey
 from app.core.api.exceptions import (
     GeneralException,
     InvalidInput,
@@ -20,6 +20,7 @@ __all__ = [
     'ErrorKey',
     'GeneralException',
     'InvalidInput',
+    'JobErrorKey',
     'ListParamsBuilder',
     'NotAuthorizedException',
     'NotFoundException',
