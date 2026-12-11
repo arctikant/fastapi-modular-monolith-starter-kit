@@ -14,6 +14,7 @@ from app.account.repositories.token import TokenRepository
 from app.account.repositories.user import UserRepository
 from app.account.schemas.token import TokenBase, TokenGroup
 from app.account.schemas.user import UserCreate, UserUpdate
+from app.core.api import ErrorKey
 from app.core.configs import app_config
 from app.core.db import DatabaseException
 from app.core.services.events import EventsServiceInterface
@@ -38,6 +39,7 @@ class AuthService:
         if not user or not user.is_active():
             raise InvalidInput(
                 'Invalid email or password',
+                error_key=ErrorKey.AUTH_INVALID_CREDENTIALS,
                 headers={'WWW-Authenticate': 'Bearer'},
             )
 
@@ -64,6 +66,7 @@ class AuthService:
         ):
             raise InvalidInput(
                 'Invalid refresh token',
+                error_key=ErrorKey.AUTH_INVALID_REFRESH_TOKEN,
                 headers={'WWW-Authenticate': 'Bearer'},
             )
 
@@ -78,17 +81,26 @@ class AuthService:
 
     async def register(self, user_data: UserCreate) -> User:
         if not account_config.USER_REGISTRATION_ALLOWED:
-            raise ActionNotAllowed('User registration is not allowed on this server')
+            raise ActionNotAllowed(
+                'User registration is not allowed on this server',
+                error_key=ErrorKey.AUTH_REGISTRATION_DISABLED,
+            )
 
         user = await self._user_repo.get_by_email(user_data.email)
         if user:
-            raise InvalidInput("Can't register user with this credentials")
+            raise InvalidInput(
+                "Can't register user with this credentials",
+                error_key=ErrorKey.AUTH_REGISTRATION_CONFLICT,
+            )
 
         try:
             user = self._user_repo.create(user_data)
             await self._user_repo.commit()
         except DatabaseException:
-            raise InvalidInput("Can't register user with this credentials")
+            raise InvalidInput(
+                "Can't register user with this credentials",
+                error_key=ErrorKey.AUTH_REGISTRATION_CONFLICT,
+            )
 
         await self._send_verification_email(user=user)
 
@@ -101,19 +113,19 @@ class AuthService:
         token_instance = await self._token_repo.get_with_user(token, token_type=TokenType.VERIFICATION)
 
         if not token_instance or not token_instance.verify(token):
-            raise InvalidInput('Invalid verification token')
+            raise InvalidInput('Invalid verification token', error_key=ErrorKey.AUTH_INVALID_VERIFICATION_TOKEN)
 
         if token_instance.is_expired():
-            raise InvalidInput('Verification token expired')
+            raise InvalidInput('Verification token expired', error_key=ErrorKey.AUTH_VERIFICATION_TOKEN_EXPIRED)
 
         user = await self._user_repo.get(token_instance.user_id)
         if not user:
-            raise InvalidInput('User not found')
+            raise InvalidInput('User not found', error_key=ErrorKey.AUTH_USER_NOT_FOUND)
 
         if user.pending_email:
             existing_by_email = await self._user_repo.get_by_email(user.pending_email)
             if existing_by_email and existing_by_email.id != user.id:
-                raise InvalidInput('Email is already in use')
+                raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
             try:
                 self._user_repo.update(
@@ -126,7 +138,7 @@ class AuthService:
                 await self._token_repo.delete(model=token_instance)
                 await self._user_repo.commit()
             except DatabaseException:
-                raise InvalidInput('Email is already in use')
+                raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
             return
 
         if user.status_id == UserStatus.ACTIVE.value:
@@ -146,7 +158,7 @@ class AuthService:
         if not user:
             user = await self._user_repo.get_by_pending_email(email)
             if not user:
-                raise InvalidInput('User not found')
+                raise InvalidInput('User not found', error_key=ErrorKey.AUTH_USER_NOT_FOUND)
 
         if user.pending_email and user.pending_email == email:
             await self._enforce_verification_resend_rate_limit(user_id=user.id)
@@ -154,7 +166,7 @@ class AuthService:
             return
 
         if user.status_id == UserStatus.ACTIVE.value:
-            raise InvalidInput('User already verified')
+            raise InvalidInput('User already verified', error_key=ErrorKey.AUTH_USER_ALREADY_VERIFIED)
 
         await self._enforce_verification_resend_rate_limit(user_id=user.id)
         await self._send_verification_email(user=user)
@@ -202,6 +214,8 @@ class AuthService:
             if existing_token.created_at > datetime.now(UTC) - timedelta(minutes=resend_rate):
                 raise InvalidInput(
                     f'Please wait {resend_rate} minutes before requesting a new verification email',
+                    error_key=ErrorKey.AUTH_VERIFICATION_RATE_LIMITED,
+                    error_params={'minutes': resend_rate},
                 )
 
             await self._token_repo.delete(model=existing_token)
@@ -210,7 +224,10 @@ class AuthService:
         user = await self._user_repo.get_by_email(email)
 
         if not user or not user.is_active():
-            raise InvalidInput("Can't restore account with this email")
+            raise InvalidInput(
+                "Can't restore account with this email",
+                error_key=ErrorKey.AUTH_PASSWORD_RESTORE_UNAVAILABLE,
+            )
 
         token = security.generate_token()
         reset_token = TokenBase(
@@ -235,14 +252,14 @@ class AuthService:
         token_instance = await self._token_repo.get_with_user(token, token_type=TokenType.PASSWORD_RESET)
 
         if not token_instance or not token_instance.verify(token):
-            raise InvalidInput('Invalid password reset token')
+            raise InvalidInput('Invalid password reset token', error_key=ErrorKey.AUTH_INVALID_RESET_TOKEN)
 
         if token_instance.is_expired():
-            raise InvalidInput('Password reset token expired')
+            raise InvalidInput('Password reset token expired', error_key=ErrorKey.AUTH_RESET_TOKEN_EXPIRED)
 
         user = token_instance.user
         if not user or not user.is_active():
-            raise InvalidInput('Invalid password reset token')
+            raise InvalidInput('Invalid password reset token', error_key=ErrorKey.AUTH_INVALID_RESET_TOKEN)
 
         self._user_repo.update(model=user, data=UserUpdate(password=password))
         await self._token_repo.delete(model=token_instance)
@@ -252,14 +269,14 @@ class AuthService:
         try:
             token_data = security.decode_access_token(token)
         except InvalidTokenError:
-            raise InvalidInput('Invalid access token')
+            raise InvalidInput('Invalid access token', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         if token_data.sub is None:
-            raise InvalidInput('Invalid access token')
+            raise InvalidInput('Invalid access token', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         user = await self._user_repo.get(token_data.sub)
         if not user or not user.is_active():
-            raise InvalidInput('Invalid access token')
+            raise InvalidInput('Invalid access token', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         return user
 

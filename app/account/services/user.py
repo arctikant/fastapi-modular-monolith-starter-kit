@@ -10,6 +10,7 @@ from app.account.repositories.token import TokenRepository
 from app.account.repositories.user import UserRepository
 from app.account.schemas.user import UserUpdate
 from app.account.security import verify_hash
+from app.core.api import ErrorKey
 from app.core.db import DatabaseException, ListParams, PaginatedResult
 from app.core.services.events import EventsServiceInterface
 
@@ -50,11 +51,11 @@ class UserService:
             if user_data.email != user.email:
                 existing_by_email = await self._user_repo.get_by_email(user_data.email)
                 if existing_by_email and existing_by_email.id != user.id:
-                    raise InvalidInput('Email is already in use')
+                    raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
                 existing_by_pending = await self._user_repo.get_by_pending_email(user_data.email)
                 if existing_by_pending and existing_by_pending.id != user.id:
-                    raise InvalidInput('Email is already in use')
+                    raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
                 target_pending_email = user_data.email
                 user_data.pending_email = user_data.email
@@ -68,7 +69,7 @@ class UserService:
         if user_data.username and user_data.username != user.username:
             existing_by_username = await self._user_repo.get_by_username(user_data.username)
             if existing_by_username and existing_by_username.id != user.id:
-                raise InvalidInput('Username is already in use')
+                raise InvalidInput('Username is already in use', error_key=ErrorKey.AUTH_USERNAME_IN_USE)
 
         if user_data.password:
             if (
@@ -79,13 +80,13 @@ class UserService:
                     hashed_data=user.password_hash,
                 )
             ):
-                raise InvalidInput('Current password is incorrect')
+                raise InvalidInput('Current password is incorrect', error_key=ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD)
 
         try:
             result = self._user_repo.update(model=user, data=user_data)
             await self._user_repo.commit()
         except DatabaseException:
-            raise InvalidInput('Email is already in use')
+            raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
         if send_verification_email and target_pending_email and self._auth_service:
             await self._auth_service.send_email_change_verification(user=result, new_email=target_pending_email)
@@ -94,7 +95,7 @@ class UserService:
 
     async def resend_email_verification(self, user: User) -> None:
         if not user.pending_email:
-            raise InvalidInput('No pending email verification')
+            raise InvalidInput('No pending email verification', error_key=ErrorKey.AUTH_NO_PENDING_EMAIL)
 
         if self._auth_service:
             await self._auth_service.resend_verification_email(user.pending_email)

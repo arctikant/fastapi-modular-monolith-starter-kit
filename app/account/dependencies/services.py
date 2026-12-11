@@ -12,7 +12,7 @@ from app.account.models.user import User
 from app.account.schemas.user import UserDTO
 from app.account.services.auth import AuthService as AuthServiceClass
 from app.account.services.user import UserService as UserServiceClass
-from app.core.api import NotAuthorizedException
+from app.core.api import ErrorKey, NotAuthorizedException
 from app.core.configs import app_config
 from app.core.deps import EventsServiceDep, MailServiceDep
 
@@ -53,7 +53,7 @@ class CurrentUserGetter:
         try:
             user = await auth_service.get_user_by_access_token(token)
         except InvalidInput:
-            raise NotAuthorizedException('Invalid credentials')
+            raise NotAuthorizedException('Invalid credentials', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         return self._schema(**user.to_dict()) if self._schema else user
 
@@ -64,7 +64,7 @@ class ActiveUserGetter:
 
     async def __call__(self, user: Annotated[User, Depends(CurrentUserGetter())]) -> User | BaseModel:
         if not user.is_active():
-            raise NotAuthorizedException('Invalid credentials')
+            raise NotAuthorizedException('Invalid credentials', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         return self._schema(**user.to_dict()) if self._schema else user
 

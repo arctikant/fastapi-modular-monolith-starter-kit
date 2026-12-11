@@ -9,6 +9,7 @@ from app.account.schemas.user import (
 )
 from app.core.api import (
     ConfigurableRateLimiter,
+    ErrorKey,
     ListParamsBuilder,
     NotFoundException,
     PaginatedResponse,
@@ -40,6 +41,6 @@ async def get(user_id: int, user_service: UserServiceDep) -> Response[UserRespon
     user = await user_service.get(user_id)
 
     if user is None:
-        raise NotFoundException('User not found')
+        raise NotFoundException('User not found', error_key=ErrorKey.AUTH_USER_NOT_FOUND)
 
     return Response(data=user)

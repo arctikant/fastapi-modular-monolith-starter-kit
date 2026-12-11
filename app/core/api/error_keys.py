@@ -2,6 +2,25 @@ from enum import StrEnum
 
 
 class ErrorKey(StrEnum):
+    # Auth & Account
+    AUTH_INVALID_CREDENTIALS = 'auth.invalid_credentials'
+    AUTH_INVALID_REFRESH_TOKEN = 'auth.invalid_refresh_token'
+    AUTH_REGISTRATION_DISABLED = 'auth.registration_disabled'
+    AUTH_REGISTRATION_CONFLICT = 'auth.registration_conflict'
+    AUTH_INVALID_VERIFICATION_TOKEN = 'auth.invalid_verification_token'
+    AUTH_VERIFICATION_TOKEN_EXPIRED = 'auth.verification_token_expired'
+    AUTH_USER_NOT_FOUND = 'auth.user_not_found'
+    AUTH_EMAIL_IN_USE = 'auth.email_in_use'
+    AUTH_USERNAME_IN_USE = 'auth.username_in_use'
+    AUTH_INCORRECT_CURRENT_PASSWORD = 'auth.incorrect_current_password'
+    AUTH_NO_PENDING_EMAIL = 'auth.no_pending_email'
+    AUTH_USER_ALREADY_VERIFIED = 'auth.user_already_verified'
+    AUTH_VERIFICATION_RATE_LIMITED = 'auth.verification_rate_limited'
+    AUTH_PASSWORD_RESTORE_UNAVAILABLE = 'auth.password_restore_unavailable'
+    AUTH_INVALID_RESET_TOKEN = 'auth.invalid_reset_token'
+    AUTH_RESET_TOKEN_EXPIRED = 'auth.reset_token_expired'
+    AUTH_INVALID_ACCESS_TOKEN = 'auth.invalid_access_token'
+
     # Permissions
     PERMISSION_ACTION_NOT_ALLOWED = 'permission.action_not_allowed'
 

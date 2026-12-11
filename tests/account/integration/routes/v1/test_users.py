@@ -6,7 +6,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models.user import User, UserStatus
-from app.core.api import ResponseStatus
+from app.core.api import ErrorKey, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -62,6 +62,7 @@ class TestUsersRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_get_404_user_not_exists(self, client: AsyncClient):
         user = await UserFactory.create()
@@ -75,6 +76,7 @@ class TestUsersRouter:
 
         assert response.status_code == http_status.HTTP_404_NOT_FOUND
         assert body['code'] == ResponseStatus.NOT_FOUND_ERROR.value
+        assert body['error_key'] == ErrorKey.AUTH_USER_NOT_FOUND.value
 
     async def test_user_can_get_list_of_users(self, client: AsyncClient, db: AsyncSession):
         users = await UserFactory.create_batch_async(5)
@@ -147,3 +149,4 @@ class TestUsersRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value

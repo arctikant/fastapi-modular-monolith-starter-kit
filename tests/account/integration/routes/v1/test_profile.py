@@ -6,7 +6,7 @@ from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.api import ResponseStatus
+from app.core.api import ErrorKey, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -44,6 +44,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_update_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -75,6 +76,7 @@ class TestProfileRouter:
             json={'current_password': 'wrong_password', 'password': 'newpassword123'},
         )
         assert bad_response.status_code == http_status.HTTP_400_BAD_REQUEST
+        assert bad_response.json()['error_key'] == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
 
         # Correct current_password succeeds
         ok_response = await client.patch(
@@ -97,6 +99,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_delete_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -123,6 +126,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_request_email_change(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create(email='current@example.com')

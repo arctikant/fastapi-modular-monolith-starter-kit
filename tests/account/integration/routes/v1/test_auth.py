@@ -14,7 +14,7 @@ from app.account.config import account_config
 from app.account.enums import UserStatus
 from app.account.models.user import User
 from app.account.security import verify_hash
-from app.core.api import ResponseStatus
+from app.core.api import ErrorKey, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 
@@ -137,7 +137,10 @@ class TestAuthRouter:
                 json={'email': email},
             )
             assert limited_response.status_code == http_status.HTTP_400_BAD_REQUEST
-            assert limited_response.json()['code'] == ResponseStatus.INVALID_INPUT.value
+            limited_body = limited_response.json()
+            assert limited_body['code'] == ResponseStatus.INVALID_INPUT.value
+            assert limited_body['error_key'] == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
+            assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
 
             # After rate limit window expires, resend succeeds
             with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES + 1)):
@@ -200,6 +203,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_CREDENTIALS.value
         assert response.headers.get('www-authenticate') == 'Bearer'
 
     async def test_user_can_refresh_token(self, client: AsyncClient) -> None:
@@ -265,6 +269,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
         assert response.headers.get('www-authenticate') == 'Bearer'
 
     async def test_user_can_register(self, client: AsyncClient, db: AsyncSession) -> None:
@@ -323,6 +328,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_403_FORBIDDEN
         assert body['code'] == ResponseStatus.ACTION_NOT_ALLOWED.value
+        assert body['error_key'] == ErrorKey.AUTH_REGISTRATION_DISABLED.value
 
     async def test_user_cant_register_with_short_password(self, client: AsyncClient) -> None:
         response = await client.post(
@@ -388,6 +394,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert body['error_key'] == ErrorKey.AUTH_PASSWORD_RESTORE_UNAVAILABLE.value
 
     async def test_user_cant_reset_password_with_wrong_token(self, client: AsyncClient) -> None:
         response = await client.post(
@@ -401,3 +408,4 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert body['error_key'] == ErrorKey.AUTH_INVALID_RESET_TOKEN.value
