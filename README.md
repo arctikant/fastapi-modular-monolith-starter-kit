@@ -1,18 +1,129 @@
 # FastAPI Modular Monolith Starter Kit
 
-This project is intended to speed up the process of creating Rest API applications on the [FastAPI](https://fastapi.tiangolo.com) framework built on the Layered Architecture and Modular Monolith principles. This is not a ready-made solution, but a set of basic functions and approaches that can be easily customized and used as a foundation for a project. 
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Ruff](https://img.shields.io/badge/linter-Ruff-D7FF64?logo=ruff&logoColor=black)](https://docs.astral.sh/ruff)
+[![ty](https://img.shields.io/badge/type%20checker-ty-blueviolet)](https://docs.astral.sh/ty)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-This Starter Kit was inspired by the official template from FastAPI [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template), best practices from here [fastapi-best-practices](https://github.com/zhanymkanov/fastapi-best-practices) and a lot of other resource related to this topics.
+This project is designed to speed up building REST API applications with [FastAPI](https://fastapi.tiangolo.com) following **Layered Architecture** and **Modular Monolith** principles. Rather than a rigid ready-made product, it provides a clean set of core building blocks and conventions that are easy to understand, customize, and scale as a foundation for your backend.
 
-The project emphasizes the modern approaches and best practices for creation of web applications on Python and maximizes the use of asynchronous communication. All libraries that interact with external services or the file system are asynchronous.
+Inspired by the official [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template), [fastapi-best-practices](https://github.com/zhanymkanov/fastapi-best-practices), and community patterns around modular monoliths in Python.
 
-**The Project Goals:**
+The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—every library interacting with databases, caches, queues, email, or object storage is async.
 
-- To provide a basic structure and architecture for a FastAPI application based on the principles of layering and modularity, which will allow for comfortable development, scaling and maintenance of the project in the long run.
-- To provide a basic implementation for a FastAPI application of key functionalities such as DB layer, Authorization/Authentication, Events, Cache, Rate Limiter, Queue, Mails, Testing, Logging, etc., which are often required in the backend applications.
+**Project Goals:**
+
+- Provide a clear structure and architecture for FastAPI applications based on layering and modularity, supporting comfortable long-term development, scaling, and maintenance.
+- Provide practical, ready-to-use implementations for common backend needs: database layer, authorization/authentication, events, caching, rate limiting, background queues & job tracking, presigned file uploads, email, structured logging, and async testing.
+
+> [!NOTE]
+> **Pragmatic by design:** This starter kit intentionally favors simplicity and maintainability over strict theoretical purity. Where extra abstraction doesn't pay off, it makes deliberate compromises across layers (documented in the sections below). Suggestions and improvements are always welcome.
+
+## Highlights
+
+- **Modular Monolith Boundaries** — Self-contained modules communicate synchronously via typed `Gateways` (exposing DTOs, not ORM models) and asynchronously via domain events, making future microservice extraction straightforward.
+- **Async Data Layer** — `SQLAlchemy 2.0+` (async), `psycopg3`, and `Alembic`, with `BaseModel`, `SoftDeleteMixin`, and a generic `BaseRepository` supporting pagination, sorting, filtering, and search.
+- **Auth & Account Module** — Complete JWT authentication, DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
+- **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`core_jobs`) and a status polling API.
+- **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`core_files`), and scheduled cleanup.
+- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`aiocache`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and standardized API responses/exceptions.
+- **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff` and `ty`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
+
+## Table of Contents
+
+- [Quick Start](#quick-start)
+- [Project Structure and Architecture](#project-structure-and-architecture)
+- [General](#general)
+  - [Database Layer](#database-layer)
+  - [API Layer](#api-layer)
+  - [Config](#config)
+  - [Dependency Injection](#dependency-injection)
+  - [Policies: Action access logic](#policies-action-access-logic)
+  - [Gateways: Sync cross-module communication](#gateways-sync-cross-module-communication)
+- [Services](#services)
+  - [Events service: Async cross-module communication](#events-service-async-cross-module-communication)
+  - [Cache service](#cache-service)
+  - [Queue service](#queue-service)
+  - [Background jobs](#background-jobs)
+  - [File uploads](#file-uploads)
+  - [Mail service](#mail-service)
+  - [Logging service](#logging-service)
+  - [Storage service](#storage-service)
+- [Modules](#modules)
+  - [Account (Authorization and Authentication) module](#account-authorization-and-authentication-module)
+- [Development Environment and Tooling](#development-environment-and-tooling)
+  - [Package manager and deployment](#package-manager-and-deployment)
+  - [Static code analyzers, linters and formatters](#static-code-analyzers-linters-and-formatters)
+  - [Testing](#testing)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Quick Start
 
 > [!WARNING]
-> The implementation is not perfect and, of course, subjective. There are nuances with violation of abstraction between layers (for the sake of simplicity and convenience) and many other things that could be done differently, added or improved. If you have any ideas how to make it better, please let me know.
+> This Docker setup is designed for convenient local development and is not optimized for production. Do not use `docker-compose.yaml` or `Dockerfile` as-is on production servers.
+
+1. Install [Docker](https://www.docker.com) and [Docker Compose](https://docs.docker.com/compose).
+2. Copy `.sample.env` to `.env` and update configuration parameters as needed:
+   ```bash
+   cp .sample.env .env
+   ```
+3. Build and start the stack (`web`, `db`, `redis`, `queue_worker`, `queue_scheduler`, `mailhog`, `rustfs`):
+   ```bash
+   docker compose build
+   docker compose up -d
+   ```
+
+Once running, the local services are available at:
+
+- **API & Swagger UI:** `http://localhost:8000/docs` (ReDoc: `http://localhost:8000/redoc`)
+- **MailHog Web UI:** `http://localhost:8025`
+- **RustFS Console:** `http://localhost:9001`
+
+For local `uv` dependency installation, Alembic migrations, linters, and tests, see [Development Environment and Tooling](#development-environment-and-tooling).
+
+## Project Structure and Architecture
+
+```text
+app/
+├── main.py                      # FastAPI app, lifespan, middlewares, exception handlers, /api/v1 router
+├── backend_pre_start.py         # DB readiness check before app startup
+├── initial_data.py              # Initial seed data
+├── core/                        # Shared infrastructure & cross-cutting capabilities
+│   ├── api/                     # Response envelopes, ListParamsBuilder, rate limiter, API exceptions
+│   ├── configs/                 # BaseConfig & AppConfig (app_config)
+│   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
+│   ├── files/                   # Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
+│   ├── jobs/                    # Persistent background job tracking (Job, JobService, /jobs API)
+│   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, queue, storage)
+│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, @cached, @queued, @listener, etc.)
+│   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
+│   ├── listeners.py             # Central import point for module event listeners
+│   ├── middlewares.py           # Request logging middleware
+│   ├── models.py                # Central import point for SQLAlchemy models (used by Alembic)
+│   ├── routers.py               # Top-level v1 router composition
+│   └── tasks.py                 # Central import point for Taskiq tasks & schedules
+└── account/                     # Example domain module (Auth, Users, Profile)
+    ├── __init__.py              # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
+    ├── dependencies/            # Internal & external FastAPI DI definitions
+    ├── emails/                  # Email template classes (templates.py) & HTML views
+    ├── models/                  # SQLAlchemy models
+    ├── repositories/            # Data access layer
+    ├── routes/v1/               # Versioned endpoint definitions
+    ├── schemas/                 # Pydantic request/response schemas & DTOs
+    ├── services/                # Business logic layer
+    ├── config.py                # Module-specific settings
+    ├── enums.py                 # Module enums
+    ├── events.py                # Public domain events
+    ├── exceptions.py            # Module exceptions
+    ├── gateway.py               # Public sync entry point for other modules
+    ├── routers.py               # Module router aggregation
+    └── security.py              # Password hashing & JWT helpers
+```
+
+- **Inside each module:** requests follow a layered flow (`routes -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries.
+- **Across modules:** modules never import another module's repositories or ORM models directly. They communicate synchronously via exported `Gateway` interfaces (`DTO`s) and asynchronously via `Events`, keeping modules decoupled.
 
 ## General
 
@@ -27,20 +138,18 @@ The project emphasizes the modern approaches and best practices for creation of 
 
 **Key Notes:**
 
-- `app.core.db.BaseModel` - implements general model logic. All custom models should inherit it. `BaseModel` itself inherits from `sqlalchemy.orm.DeclarativeBase`.
-- `app.core.db.SoftDeleteMixin` - implements soft delete functionality. To add soft delete logic for your particular model you just need to inherit `SoftDeleteMixin`.
-- `app.core.db.BaseRepository` - implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) as well as paginated list retrieval (`get_paginated_list`) with sorting, filtering, and search (`search_fields` + `app.core.db.ListParams`) returning `app.core.db.PaginatedResult`. Note that `create()`, `update()`, and `save()` are synchronous stage operations, while `commit()`, `flush()`, and `delete()` are async.
-- `DBSessionDep` form `app.core.deps dependency` should be used to retrieve `sqlalchemy.ext.asyncio.AsyncSession` from FastAPI DI system.
-- All models must be imported in `app/core/models.py`, so Alembic will be able to see and work with them.
+- `app.core.db.BaseModel` — implements general model logic. All custom models should inherit from it (`BaseModel` itself inherits from `sqlalchemy.orm.DeclarativeBase`).
+- `app.core.db.SoftDeleteMixin` — implements soft delete functionality. Inherit `SoftDeleteMixin` to add soft delete support to a model.
+- `app.core.db.BaseRepository` — implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) as well as paginated list retrieval (`get_paginated_list`) with sorting, filtering, and search (`search_fields` + `app.core.db.ListParams`) returning `app.core.db.PaginatedResult`. Note that `create()`, `update()`, and `save()` are synchronous staging operations, while `commit()`, `flush()`, and `delete()` are async.
+- `DBSessionDep` from `app.core.deps` should be used to retrieve `sqlalchemy.ext.asyncio.AsyncSession` from the FastAPI DI system.
+- All models must be imported in `app/core/models.py` so Alembic can discover and work with them.
 
-There is some violation of the interaction between the abstraction layers here, as `sqlalchemy.ext.asyncio.AsyncSession` is passed into services rather than being encapsulated in repositories as is often happens. This is done consciously and there are several reasons for this:
+There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.ext.asyncio.AsyncSession` is shared across services rather than hidden behind repositories. This is done consciously for several reasons:
 
-1. I'm absolutely certain that I won't change SQLAlchemy for something else. So there is no need to build a layer of abstraction around it and overcomplicate the architecture.
-    
-2. I am also pretty sure that my primary database will remain a SQL database. Other databases may be added, such as ElasticSearch, but they will not be a replacement for the main database.
-    
-3. This allows service-level transaction management, which makes it possible to combine calls to multiple methods of different repositories within a single transaction. For example:
-    
+1. I'm confident I won't swap SQLAlchemy for another ORM, so wrapping it in another abstraction layer would only overcomplicate the architecture.
+2. My primary database will remain SQL-based. Other stores (such as Elasticsearch) may complement it, but won't replace the main database.
+3. It enables service-level transaction management, making it easy to combine calls to multiple repositories within a single transaction. For example:
+
     ```python
     async def delete(self, user_id: int | None = None, user: User | None = None) -> None:
         ...
@@ -49,7 +158,6 @@ There is some violation of the interaction between the abstraction layers here, 
         await self._user_repository.commit()
         ...
     ```
-    
 
 ### API Layer
 
@@ -60,103 +168,101 @@ There is some violation of the interaction between the abstraction layers here, 
 
 **Key Notes:**
 
-- `APIRouter` from `fastapi` should be used to group related routes together. They should be placed into separate files located in `routes.v<api-version>` of your modules. For example: `app.account.routes.v1.users.py` .
-    
-- Each module has a top level router, which combines all group routers in one main router. For example: `app.account.routers.py` .
-    
-- Top level router from each module should be registered in the app router in `app.core.routers.py` with its module prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
-    
-- `app.core.api.ListParamsBuilder` - dependency, that parses and builds the list request parameters (sorting, filtering, pagination, and trimmed `search` query string). It uses `app.core.db.ListParams`, `app.core.db.SortParam` , `app.core.db.FilterParam` Pydantic models. So we can extend them and customize validation rules. For example in `app.account.schemas.user.py`:
-    
+- `APIRouter` from `fastapi` should be used to group related routes together. Place route files in `routes/v<api-version>/` inside each module (for example, `app/account/routes/v1/users.py`).
+- Each module has a top-level router combining its route groups in `routers.py` (for example, `app/account/routers.py`).
+- Each module's top-level router should be registered in `app/core/routers.py` with its prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
+- `app.core.api.ListParamsBuilder` — dependency that parses and builds list query parameters (sorting, filtering, pagination, and trimmed `search`). It uses `app.core.db.ListParams`, `app.core.db.SortParam`, and `app.core.db.FilterParam` Pydantic models, which you can extend to customize validation rules. For example, in `app/account/schemas/user.py`:
+
     ```python
     from app.core.db import FilterParam, ListParams, SortParam
-    
+
     class UserSortParam(SortParam):
         field: Literal['id', 'username', 'status_id', 'created_at']
-    
+
     class UserFilterParam(FilterParam):
         field: Literal['id', 'username', 'status_id']
-    
+
     class UserListParams(ListParams):
         sort: list[UserSortParam] | None = Field(None, description='Sorting parameters')
         filters: list[UserFilterParam] | None = Field(None, description='Filtering parameters')
     ```
-    
-    Then we create instance of `app.core.api.ListParamsBuilder` and use it in path operation function:
-    
+
+    Then instantiate `app.core.api.ListParamsBuilder` and use it in a path operation function:
+
     ```python
     from app.account.schemas.user import UserFilterParam, UserListParams, UserResponse, UserSortParam
     from app.core.api import ListParamsBuilder, PaginatedResponse
-    
+
     list_params_builder = ListParamsBuilder(UserListParams, UserSortParam, UserFilterParam)
-    
+
     @router.get('')
-    async def get_list(request: UserListParams = Depends(list_params_builder)
+    async def get_list(
+        request: UserListParams = Depends(list_params_builder),
     ) -> PaginatedResponse[list[UserResponse]]:
         ...
     ```
-    
-- `app.core.api.ConfigurableRateLimiter` - it is just a simple wrapper for `RateLimiter` dependency from `fastapi_limiter` package, that adds the ability to enable/disable limiting from config.
-    
-    Here is how limiter can be used `APIRouter` :
-    
+
+- `app.core.api.ConfigurableRateLimiter` — a simple wrapper around `RateLimiter` from `fastapi-limiter` that allows enabling/disabling rate limiting via config.
+
+    On an `APIRouter`:
+
     ```python
     from app.core.api import ConfigurableRateLimiter
-    
+
     router = APIRouter(dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
     ```
-    
-    Pretty the same for pass operation function:
-    
+
+    Similarly, for a path operation function:
+
     ```python
     from app.core.api import ConfigurableRateLimiter
-    
-    @app.get("/", dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
+
+    @router.get('/', dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
     async def index():
         ...
     ```
-    
-    And thanks to configurable nature, in `.test.env` you can set `RATE_LIMITER_ENABLED=False` , that will disable the limiter for testing environment.
+
+    With this configuration hook, you can set `RATE_LIMITER_ENABLED=False` in `.test.env` to disable rate limiting in tests.
 
 - `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`) and `ErrorKey` with optional `error_key`, `error_params`, and HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers`.
-    
 
 ### Config
 
 **Key Notes:**
-- Application configurations can be obtained via `app.core.configs.app_config`.
-- Each module should have its own `config.py` (if necessary), which should be inherited from the `app.core.configs.BaseConfig`.
-- All configs retrieve the parameters from the `.env` file.
-- `.test.env` - overrides the configuration parameters for the `testing` environment.
-- `.sample.env` - is just a sample describing all the parameters that are used. It should be copied into `.env` on the first deploy of our application.
 
-### Dependency Injection.
+- Application settings are accessed via `app.core.configs.app_config`.
+- Each module can define its own `config.py` (when needed), inheriting from `app.core.configs.BaseConfig`.
+- Configs load parameters from `.env`.
+- `.test.env` overrides configuration parameters for the `testing` environment.
+- `.sample.env` documents all available settings and should be copied to `.env` on initial setup.
 
-Usage of external DI containers like [python-dependency-injector](https://github.com/ets-labs/python-dependency-injector) can make some of the solutions in this code more elegant and greatly improve portability of the code to other frameworks, but for simplicity and consistency I've decided to stick with built-in FastAPI DI capabilities for now.
+### Dependency Injection
 
-### Policies. Action access logic.
+While external DI containers like [python-dependency-injector](https://github.com/ets-labs/python-dependency-injector) can make certain patterns more portable across frameworks, for simplicity and consistency this project sticks with FastAPI's built-in DI system.
+
+### Policies: Action access logic
 
 **Key Notes:**
 
-- All policy files should be placed in the `policies` directory in our module.
+- Policy files should be placed in the `policies/` directory of a module.
 
-I found it really useful to separate action access logic and action logic itself. This approach works great on medium to large size projects and makes it much easier to support them over the long term. We don't need to install any third-party library to implement this. I don’t have a place for this logic in the Starter Kit at the moment, so I will just show you an example. It's quite simple.
+Separating action access logic from business logic works well on medium-to-large projects and keeps authorization rules much easier to maintain long term—without needing any third-party library. This pattern isn't wired into a module yet, so here is how it looks in practice.
 
-In your `app.our_module.policies.users.py` :
+In `app/our_module/policies/users.py`:
 
 ```python
 from app.account import ActiveUser
 from app.account.exceptions import ActionNotAllowed
 
 async def can_update(user: ActiveUser) -> bool:
-    # Any logic we need to restrict access to this action.
+    # Any logic needed to restrict access to this action.
     if not user.is_admin:
         raise ActionNotAllowed("You don't have permission to update the user")
-    
+
     return True
 ```
 
-Then we can use it in our path operation function:
+Use it directly in a path operation function:
 
 ```python
 @router.patch('/{user_id}', dependencies=[Depends(can_update)])
@@ -164,27 +270,27 @@ async def update(user_id: int) -> None:
     ...
 ```
 
-As you can see, the FastAPI DI system allows us to easily and quite elegantly add these checks to our routes. Also we can use it anywhere in our code, for example in your services. We just have to pass the necessary parameters in our function:
+You can also call the policy inside a service method by passing the required parameters:
 
 ```python
-from app.account.exceptions import ActionNotAllowed
+from app.our_module.policies.users import can_update
 
-async def update_status(user_id: int, status_id: UserStatus) -> User:
+async def update_status(self, user_id: int, status_id: UserStatus) -> User:
     user = await self.get(user_id)
-
-    if not await can_update(user):
-        raise ActionNotAllowed("You don't have permission to update the user.")
+    # Raises ActionNotAllowed if the check fails.
+    await can_update(user)
+    ...
 ```
 
-This approach allows us to keep our action access logic in a single place and reuse it if needed. Also it better aligns with SRP from SOLID.
+This keeps action access checks centralized, reusable, and aligned with the Single Responsibility Principle (SRP).
 
-### Gateways. Sync cross-module communication.
+### Gateways: Sync cross-module communication
 
 **Key Notes:**
 
-- Gateways should be placed into `gateway.py` of each module.
+- Gateways should be placed in `gateway.py` inside each module.
 
-It would be great to create a single entry point for all external sync calls to our module. I suggest we call it Gateway. If we need to call some actions from our module, we should do it through the Gateway. So, first, we create interface which we will use in our dependency and show everyone outside the module:
+A Gateway provides a single entry point for all synchronous external calls into a module. First, define the interface that external callers will depend on:
 
 ```python
 from app.account.schemas.user import UserDTO
@@ -207,7 +313,7 @@ class AccountGatewayInterface(ABC):
         raise NotImplementedError
 ```
 
-Next, we have to implement it:
+Next, implement the interface:
 
 ```python
 from app.account.services.user import UserService
@@ -225,9 +331,9 @@ class AccountGateway(AccountGatewayInterface):
         return await self._user_service.get_list(params, UserDTO)
 ```
 
-We can use our dependencies here, because it will be a dependency itself and the FastAPI DI system will resolve everything for us.
+Because the Gateway is wired as a FastAPI dependency, FastAPI resolves all underlying service and repository dependencies automatically.
 
-Then, we can create function that will be responsible for creating an instance of our `AccountGateway` and define the dependency:
+Define the factory function and `Annotated` dependency type:
 
 ```python
 from app.account.gateway import AccountGateway as AccountGatewayClass
@@ -236,11 +342,11 @@ from app.account.services.user import UserService as UserServiceClass
 
 async def get_gateway(user_service: Annotated[UserServiceClass, Depends(get_user_service)]) -> AccountGatewayInterface:
     return AccountGatewayClass(user_service=user_service)
-    
+
 AccountGateway = Annotated[AccountGatewayInterface, Depends(get_gateway)]
 ```
 
-In `__init__.py` of any module we explicitly define what we want to expose from it.
+In `app/account/__init__.py`, explicitly declare the module's public exports:
 
 ```python
 from app.account.dependencies.services import ActiveUser, AccountGateway, CurrentUser
@@ -255,11 +361,11 @@ __all__ = [
     'AccountGateway',
     'UserDTO',
     'UserCreated',
-    'UserDeleted'
+    'UserDeleted',
 ]
 ```
 
-And finally in any other module we can retrieve it from FastAPI DI system and make a call:
+Other modules can then inject and call the Gateway via FastAPI DI:
 
 ```python
 from app.account import AccountGateway
@@ -271,15 +377,15 @@ async def get(account_gateway: AccountGateway) -> Response:
     ...
 ```
 
-In such a project structure, the module should expose only dependencies, entity DTOs, events and routers. It would be a more clear approach if we could expose only `AccountGateway` dependency to keep all external logic of our module in one place, but I want to leverage the power of the FastAPI DI system, so I also expose `ActiveUser` and `CurrentUser` dependencies. But we will still do all external call to our module through one entry point - our Gateway.
+In this structure, a module exposes only dependencies, entity DTOs, events, and routers. While exposing only `AccountGateway` would be slightly stricter, also exposing `ActiveUser` and `CurrentUser` lets routes leverage FastAPI's DI directly while keeping all other cross-module calls routed through the Gateway.
 
-My preference is not to maximize the level of abstraction wherever we can, but to strike a healthy balance between the level of abstraction and simplicity. The main thing is that the chosen approach should meet our specific needs for the project and allow us to easily refactor and scale our code in the long run.
+The goal is not to maximize abstraction everywhere, but to strike a healthy balance between abstraction and simplicity so the codebase remains easy to refactor and scale.
 
-Another interesting thing that Gateway allows us to do is that if we decide to take our module to a separate microservice in the future, we only need to implement a new version of Gateway that will make HTTP requests to the external microservice. Pretty the same we will have to do with `CurrentUser`, `ActiveUser` and events. We are exposing here only `UserDTO`, not the users model, so we don't have to change too much here, just pack response into `UserDTO` and return. Meanwhile, other modules interacting with our module will feel no difference and continue to work as before.
+Another benefit of the Gateway boundary is microservice readiness: if a module is later extracted into a separate service, you only need a new `AccountGateway` implementation making HTTP calls to that service (the same applies to `CurrentUser`, `ActiveUser`, and events). Because only `UserDTO` is exposed—never the ORM model—other modules continue working without changes.
 
 ## Services
 
-### Events service. Async cross-module communication.
+### Events service: Async cross-module communication
 
 **Used:**
 
@@ -287,19 +393,19 @@ Another interesting thing that Gateway allows us to do is that if we decide to t
 
 **Key Notes:**
 
-- All Events should be placed into `events.py` and Listeners into `listeners.py` of each module.
-- `@listener` decorator from `app.core.deps` should be used to define the event listener.
-- All `listeners.py` from our modules should be imported in `app.core.listeners.py` .This will make listeners work properly.
-- `EventsService` dependency from `app.core.deps` should be used to retrieve an instance that implements `app.core.services.events.EventsServiceInterface` from FastAPI DI system.
-- To create Event we have to create child class from `app.core.services.events.BaseEvent` and define our event’s fields. `BaseEvent` just inherit Pydantic `BaseModel`, so probably you already know how to deal with it.
+- Place Events in `events.py` and Listeners in `listeners.py` within each module.
+- Use the `@listener` decorator from `app.core.deps` to register an event listener.
+- Import all module `listeners.py` files in `app/core/listeners.py` so listeners are registered on startup.
+- Use `EventsServiceDep` from `app.core.deps` to inject an `app.core.services.events.EventsServiceInterface` instance via FastAPI DI.
+- Define events by subclassing `app.core.services.events.BaseEvent` (which inherits from Pydantic `BaseModel`).
 
-Events Service built on top of the `fastapi-events`. This library is the closest in interface to what I wanted to get, so I'll stick with it. But you can implement another provider if you need it.
+The Events service wraps `fastapi-events`, whose API closely matches this pattern, while leaving room to swap providers if needed.
 
-This is implementation of the async event-driven communication between our modules. We have Events and Listeners. We can dispatch Events from one module and execute any business logic in response to this event (our Listeners) from any modules of our application completely independently. This is probably the best level of abstraction between modules, which is very cool in theory, but it is very difficult to use only this approach in real-world application.
+Events and Listeners enable decoupled, asynchronous communication between modules—one module dispatches an event and any other module can react to it independently. In practice, combining async Events with sync Gateways gives the cleanest balance for real-world applications.
 
-This approach will also allow us to transition relatively easily to using message brokers like RabbitMQ, Redis or Kafka if we decide to make our module a separate microservice in the future.
+This pattern also eases any future move to external message brokers (RabbitMQ, Redis Streams, or Kafka) if modules are split into standalone services.
 
-Event can look like this:
+Example Event:
 
 ```python
 class UserCreated(BaseEvent):
@@ -310,7 +416,7 @@ class UserCreated(BaseEvent):
     username: str
 ```
 
-To create Listener we should utilize the `@listener` decorator and pass the Event class we want to listen to:
+Example Listener using `@listener`:
 
 ```python
 @listener(UserCreated)
@@ -318,7 +424,7 @@ async def user_created_listener(event: ListenedEvent) -> None:
     print(event)
 ```
 
-As a parameter in a Listener `app.core.services.events.ListenedEvent` object will be passed. It’s just simple `dataclass` with event name and data fields:
+Each listener receives an `app.core.services.events.ListenedEvent` dataclass containing the event name and payload:
 
 ```python
 @dataclass
@@ -327,7 +433,7 @@ class ListenedEvent:
     data: Any
 ```
 
-To dispatch the Event we should use `EventsService` :
+Dispatching an event with `EventsServiceDep`:
 
 ```python
 from app.core.deps import EventsServiceDep
@@ -348,21 +454,21 @@ async def index(events_service: EventsServiceDep) -> Response:
 
 **Key Notes:**
 
-- `@cached` decorator from `app.core.deps` should be used to add caching for path operation function.
-- `CacheService` dependency from `app.core.deps` should be used to retrieve an instance that implements `app.core.services.cache.CacheServiceInterface` from FastAPI DI system.
+- Use the `@cached` decorator from `app.core.deps` to cache path operation functions.
+- Use `CacheServiceDep` from `app.core.deps` to inject an `app.core.services.cache.CacheServiceInterface` instance via FastAPI DI.
 
-This is just typical cache service that provides a convenient way to cache path operation functions:
+Caching a path operation function:
 
 ```python
 from app.core.deps import cached
 
-@app.get("/items/{item_id}")
+@router.get('/items/{item_id}')
 @cached(ttl=60, key_builder=lambda f, *args, **kwargs: f"item:{kwargs['item_id']}")
 async def get(item_id: int):
     ...
 ```
 
-As well as any arbitrary data:
+Caching arbitrary data via `CacheServiceDep`:
 
 ```python
 from app.core.deps import CacheServiceDep
@@ -370,11 +476,11 @@ from app.core.deps import CacheServiceDep
 @router.get('/')
 async def index(cache_service: CacheServiceDep) -> Response:
     ...
-    cache_service.set(key='key', value='value', ttl=60)
+    await cache_service.set(key='key', value='value', ttl=60)
     ...
-    cache_service.get('key')
+    await cache_service.get('key')
     ...
-    cache_service.delete('key')
+    await cache_service.delete('key')
 ```
 
 ### Queue service
@@ -387,13 +493,13 @@ async def index(cache_service: CacheServiceDep) -> Response:
 
 **Key Notes:**
 
-- `@queued` decorator from `app.core.deps` should be used to define the queue task.
-- Each queue task should be inherited from `app.core.services.queue.BaseTask`, has a `__task_name__` attribute and implements `run(...)` method.
+- Use the `@queued` decorator from `app.core.deps` to register a queue task.
+- Each task must subclass `app.core.services.queue.BaseTask`, define a `__task_name__` attribute, and implement `run(...)`.
 - Periodic/scheduled tasks can define `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '...'}]` on a `BaseTask` subclass; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
-- `QueueService` dependency from `app.core.deps` should be used to retrieve an instance that implements `app.core.services.queue.QueueServiceInterface` from FastAPI DI system.
-- All module tasks should be placed into `tasks.py` in our module. Then we should import `tasks.py` from our modules into `app.core.tasks.py` to make them visible for queue workers and the scheduler.
+- Use `QueueServiceDep` from `app.core.deps` to inject an `app.core.services.queue.QueueServiceInterface` instance via FastAPI DI.
+- Place module tasks in `tasks.py` and import them in `app/core/tasks.py` so workers and the scheduler discover them.
 
-Here is how queue tasks might look like:
+Example queue task:
 
 ```python
 from app.core.deps import queued
@@ -405,13 +511,13 @@ class SendEmail(BaseTask):
 
     async def run(self, content: str, email_data: dict) -> None:
         ...
-        message = EmailMessage()  
-        ... 
-  
+        message = EmailMessage()
+        ...
+
         await aiosmtplib.send(message, **smtp_config)
 ```
 
-To send it to the queue we should use `QueueService`:
+Enqueueing a task with `QueueServiceDep`:
 
 ```python
 from app.core.deps import QueueServiceDep
@@ -420,7 +526,7 @@ from app.core.deps import QueueServiceDep
 async def index(queue_service: QueueServiceDep) -> Response:
     ...
     await queue_service.push(
-        task=SendEmail,  
+        task=SendEmail,
         data={'content': template.render(), 'email_data': email_data},
     )
 ```
@@ -469,12 +575,12 @@ async def index(queue_service: QueueServiceDep) -> Response:
 
 **Key Notes:**
 
-- `MailService` dependency from `app.core.deps` should be used to retrieve an instance that implements `app.core.services.mail.MailServiceInterface` from FastAPI DI system.
-- Each email template should inherit `app.core.services.mail.BaseTemplate` and implement `_get_dir(...)` and `_get_name(...)` methods.
-- All email template classes should be placed into `emails.templates.py` in each module. Actual HTML templates should be placed in the `emails.views` directory.
-- Mail sending operation can be executed in the background using `QueueService`.
+- Use `MailServiceDep` from `app.core.deps` to inject an `app.core.services.mail.MailServiceInterface` instance via FastAPI DI.
+- Each email template must subclass `app.core.services.mail.BaseTemplate` and implement `_get_dir(...)` and `_get_name(...)`.
+- Place email template classes in `emails/templates.py` inside each module, and HTML templates in `emails/views/`.
+- Emails can be sent immediately or dispatched in the background via `QueueService`.
 
-An email template class example:
+Example email template class:
 
 ```python
 from app.core.services.mail import BaseTemplate
@@ -484,7 +590,7 @@ class UserRegistration(BaseTemplate):
         self.username = username
         self.project_name = project_name
         self.link = link
-        
+
     def _get_dir(self) -> Path:
         return Path('app/account/emails/views')
 
@@ -492,17 +598,17 @@ class UserRegistration(BaseTemplate):
         return 'user_registration.html'
 ```
 
-And HTML template `user_registration.html`:
+Corresponding HTML template `user_registration.html`:
 
 ```html
-<h1> Hello {{ username }}!</h1>
+<h1>Hello {{ username }}!</h1>
 
 <p>You have successfully registered on <b>{{ project_name }}</b>.</p>
-<p>To finish registration process, please follow this link: <a href="{{ link }}">Finish Registration</a></p>
+<p>To finish the registration process, please follow this link: <a href="{{ link }}">Finish Registration</a></p>
 <p>Thank you and welcome to your new account!</p>
 ```
 
-To send an email we should use `MailService`:
+Sending an email with `MailServiceDep`:
 
 ```python
 from app.core.services.mail import EmailData
@@ -514,8 +620,8 @@ async def index(mail_service: MailServiceDep) -> Response:
     email_data = EmailData(subject='Successful registration', recipient=user.email)
     template = UserRegistration(username=user.username, project_name=app_config.PROJECT_NAME, link=link)
     await mail_service.send(template=template, email_data=email_data)
-    
-    # Or to send on background using QueueService
+
+    # Or send in the background using QueueService
     await mail_service.queue(template=template, email_data=email_data)
 ```
 
@@ -527,11 +633,11 @@ async def index(mail_service: MailServiceDep) -> Response:
 
 **Key Notes:**
 
-- We can customize structlog configuration in `app/core/config/structlog.py` .
-- `logger` instance is designed as a Singleton that implements `app.core.services.log.LogServiceInterface` and can be found in `app.core.deps.py`.
-- Both sync and async methods can be used.
+- Customize structlog configuration in `app/core/services/log/providers/structlog/setup.py`.
+- `logger` is configured as a Singleton implementing `app.core.services.log.LogServiceInterface` and is exported from `app/core/deps.py`.
+- Both sync and async logging methods are supported.
 
-The `logger` can be used in this way:
+Usage:
 
 ```python
 from app.core.deps import logger
@@ -555,42 +661,42 @@ await logger.a_info('Something happened')
 
 ## Modules
 
-### **Account** (**Authorization**/**Authentication**) module.
+### Account (Authorization and Authentication) module
 
 **Used:**
 
-- JWT manipulations: [PyJWT](https://pyjwt.readthedocs.io/en/stable)
-- Hashing: [PassLib](https://passlib.readthedocs.io/en/stable)
+- JWT handling: [PyJWT](https://pyjwt.readthedocs.io/en/stable)
+- Password hashing: [PassLib](https://passlib.readthedocs.io/en/stable)
 
-**Key Notes**:
+**Key Notes:**
 
 - Login endpoint:
-    - **POST** `/account/auth/login`.
+  - **POST** `/api/v1/account/auth/login`
 - Registration & email verification endpoints:
-    - **POST** `/account/auth/register`.
-    - **GET** `/account/auth/verify-email`
-    - **POST** `/account/auth/resend-verification-email`
-- Tokens refreshing endpoint:
-    - **POST** `/account/auth/refresh-token`.
-- Password restoration endpoints:
-    - **POST** `/account/auth/restore-password`
-    - **POST** `/account/auth/reset-password`
+  - **POST** `/api/v1/account/auth/register`
+  - **GET** `/api/v1/account/auth/verify-email`
+  - **POST** `/api/v1/account/auth/resend-verification-email`
+- Token refresh endpoint:
+  - **POST** `/api/v1/account/auth/refresh-token`
+- Password recovery endpoints:
+  - **POST** `/api/v1/account/auth/restore-password`
+  - **POST** `/api/v1/account/auth/reset-password`
 - Users CRUD endpoints:
-    - **GET** `/account/users?sort=id:desc,username:asc&page=1&per_page=3&filters=id:[1,2]`
-    - **GET** `/account/users/2`
+  - **GET** `/api/v1/account/users?sort=id:desc,username:asc&page=1&per_page=3&filters=id:[1,2]`
+  - **GET** `/api/v1/account/users/2`
 - Profile CRUD & verification endpoints:
-    - **GET** `/account/profile`
-    - **PATCH** `/account/profile` (supports username, email change via pending verification, `cancel_pending_email`, and password change verified with `current_password`)
-    - **POST** `/account/profile/resend-verification`
-    - **DEL** `/account/profile`
-- Dependencies `CurrentUser` and `ActiveUser` should be used for retrieving current user by access_token in headers in path operation function.
-- Gateway dependency `AccountGateway` provides centralized access to the module functions.
-- Module provides basic events `UserCreated`, `UserDeleted` on which any module can subscribe.
+  - **GET** `/api/v1/account/profile`
+  - **PATCH** `/api/v1/account/profile` (supports username, email change via pending verification, `cancel_pending_email`, and password change verified with `current_password`)
+  - **POST** `/api/v1/account/profile/resend-verification`
+  - **DELETE** `/api/v1/account/profile`
+- Dependencies `CurrentUser` and `ActiveUser` retrieve the authenticated user (`UserDTO`) from the bearer access token in path operation functions.
+- `AccountGateway` provides centralized synchronous access to the module's capabilities.
+- Exposes `UserCreated` and `UserDeleted` events for other modules to subscribe to.
 
-Account module implements basic authorization/authentication, email verification, and profile management logic based on JWT access tokens and DB-backed tokens. It is located in the `app.account` directory. In `app.account.__init__.py` we can find what is explicitly exposed from the module and what can be used to communicate with it.
+The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
 
-- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED` and confirm their address via `GET /account/auth/verify-email`, which redirects to `FRONTEND_VERIFY_EMAIL_SUCCESS_URL` or `FRONTEND_VERIFY_EMAIL_FAILURE_URL`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`.
-- **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /account/profile/resend-verification`); changing `password` requires `current_password` verification.
+- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED` and confirm their address via `GET /api/v1/account/auth/verify-email`, which redirects to `FRONTEND_VERIFY_EMAIL_SUCCESS_URL` or `FRONTEND_VERIFY_EMAIL_FAILURE_URL`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`.
+- **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification.
 - **Unified DB-backed tokens:** `account_tokens` stores hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified against the full token hash).
 
 ## Development Environment and Tooling
@@ -602,27 +708,21 @@ Account module implements basic authorization/authentication, email verification
 - Package manager: [uv](https://docs.astral.sh/uv)
 - Development environment: [Docker](https://www.docker.com) and [Docker Compose](https://docs.docker.com/compose)
 
-> [!WARNING]
-> This environment is designed for convenient local development and is not optimized for production. Please do not use these `docker-compose.yaml` and `Dockerfile` on your production servers.
+See [Quick Start](#quick-start) for initial Docker Compose setup. Common container and local workflows:
 
-**Getting started**
+**Check application logs:**
 
-1. Install Docker and Docker Compose.
-2. Copy `.sample.env` into `.env` and update configuration parameters.
-3. Build app image `docker compose build`
-4. Run server `docker compose up -d`
-
-**Check the app logs**
 - `docker compose logs web`
 
-**Install dependencies locally**
+**Install dependencies locally:**
+
 - `uv sync --extra dev`
 
-**Create Alembic migrations locally**
+**Manage Alembic migrations:**
 
-- `docker compose exec web alembic upgrade head` - to upgrade to the latest migration
-- `docker compose exec web alembic downgrade -1` - to revert latest migration
-- `docker compose exec web alembic revision --autogenerate -m "create some table."`  - to create a new migration
+- `docker compose exec web alembic upgrade head` — apply all pending migrations
+- `docker compose exec web alembic downgrade -1` — revert the latest migration
+- `docker compose exec web alembic revision --autogenerate -m "create some table."` — generate a new migration
 
 ### Static code analyzers, linters and formatters
 
@@ -632,18 +732,19 @@ Account module implements basic authorization/authentication, email verification
 - Type checker: [ty](https://docs.astral.sh/ty)
 
 **Key Notes:**
-- `Ruff` helps to follow the best code style practices, while `ty` ensures that all types are used properly.
-- We can customize configuration for `Ruff` and `ty` in `pyproject.toml`
 
-**Ruff**
+- `Ruff` enforces consistent style and lint rules, while `ty` handles static type checking.
+- Both tools can be configured in `pyproject.toml`.
 
-- `ruff check .` to check without fix
-- `ruff check --fix .` to check and fix
-- `ruff format .` to format
+**Ruff:**
 
-**ty**
+- `ruff check .` — check without fixing
+- `ruff check --fix .` — check and auto-fix
+- `ruff format .` — format code
 
-- `ty check` to check typing
+**ty:**
+
+- `ty check` — run type checking
 
 ### Testing
 
@@ -656,25 +757,33 @@ Account module implements basic authorization/authentication, email verification
 - Factories: [Factory Boy](https://factoryboy.readthedocs.io/en/stable)
 - Datetime mocking: [freezegun](https://github.com/spulec/freezegun)
 - Data validation: [Cerberus](https://docs.python-cerberus.org)
-- Tests coverage: [Coverage.py](https://coverage.readthedocs.io/en/7.6.1)
+- Tests coverage: [Coverage.py](https://coverage.readthedocs.io/en/stable)
 - Async HTTP client: [HTTPX](https://www.python-httpx.org/)
 
 **Key Notes:**
 
-- `.test.env` is used to override main environment parameters from `.env` for testing environment.
-- All database tables are created once before all tests and dropped once after all tests accordingly to speed up test execution, so you have to handle cleaning for tables that you need in `db` fixture in `tests/conftest.py`.
-- To login users in your integration tests `tests.utils.login_user` helper can be used.
-- All factories must inherit `tests.factories.async_alchemy_factory.AsyncSQLAlchemyModelFactory` This class extends `factory.alchemy.SQLAlchemyModelFactory` and adds the support for async database sessions.
--  We can customize configuration for `pytest` in `pyproject.toml`
+- `.test.env` overrides `.env` settings for the `testing` environment.
+- Database tables are created once before the test session and dropped once afterward to keep tests fast, so table cleanup is handled in the `db` fixture in `tests/conftest.py`.
+- Use the `tests.utils.login_user` helper to authenticate users in integration tests.
+- All model factories must inherit from `tests.factories.async_alchemy_factory.AsyncSQLAlchemyModelFactory`, which extends `factory.alchemy.SQLAlchemyModelFactory` for async SQLAlchemy sessions.
+- Configure `pytest` options in `pyproject.toml`.
 
-**pytest**
+**pytest:**
 
-- `docker compose exec web pytest` to run all tests.
-- `docker compose exec web pytest -v -s` to run tests with extended info and stdout.
-- `docker compose exec web pytest tests/account/unit/repositories/test_user.py` to run tests from specific file.
+- `docker compose exec web pytest` — run all tests
+- `docker compose exec web pytest -v -s` — run tests with verbose output and stdout
+- `docker compose exec web pytest tests/account/unit/repositories/test_user.py` — run tests in a specific file
 
-**Coverage**
+**Coverage:**
 
-- `docker compose exec web coverage run -m pytest` to run tests with coverage.
-- `docker compose exec web coverage report` to generate coverage report.
-- `docker compose exec web coverage html` to generate more detailed HTML report.
+- `docker compose exec web coverage run -m pytest` — run tests with coverage
+- `docker compose exec web coverage report` — print coverage summary
+- `docker compose exec web coverage html` — generate an HTML coverage report
+
+## Contributing
+
+Contributions, bug reports, and architecture suggestions are welcome! Feel free to open an issue or submit a pull request—please make sure `ruff check .`, `ty check`, and `pytest` pass before submitting changes.
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
