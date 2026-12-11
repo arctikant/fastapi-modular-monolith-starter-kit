@@ -92,7 +92,7 @@ app/
 ├── backend_pre_start.py         # DB readiness check before app startup
 ├── initial_data.py              # Initial seed data
 ├── core/                        # Shared infrastructure & cross-cutting capabilities
-│   ├── api/                     # Response envelopes, ListParamsBuilder, rate limiter, API exceptions
+│   ├── api/                     # Response envelopes, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
 │   ├── files/                   # Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
@@ -172,34 +172,38 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 - `APIRouter` from `fastapi` should be used to group related routes together. Place route files in `routes/v<api-version>/` inside each module (for example, `app/account/routes/v1/users.py`).
 - Each module has a top-level router combining its route groups in `routers.py` (for example, `app/account/routers.py`).
 - Each module's top-level router should be registered in `app/core/routers.py` with its prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
-- `app.core.api.ListParamsBuilder` — dependency that parses and builds list query parameters (sorting, filtering, pagination, and trimmed `search`). It uses `app.core.db.ListParams`, `app.core.db.SortParam`, and `app.core.db.FilterParam` Pydantic models, which you can extend to customize validation rules. For example, in `app/account/schemas/user.py`:
+- `app.core.api.ListQuery` — Pydantic base model for FastAPI `Annotated[..., Query()]` list endpoints. Subclasses declare allowed `_sortable_fields` and typed filter fields, while `to_list_params()` converts validated query parameters (sorting, filtering, pagination, and trimmed `search`) into `app.core.db.ListParams`. For example, in `app/account/schemas/user.py`:
 
     ```python
-    from app.core.db import FilterParam, ListParams, SortParam
+    from pydantic import Field
 
-    class UserSortParam(SortParam):
-        field: Literal['id', 'username', 'status_id', 'created_at']
+    from app.account.enums import UserStatus
+    from app.core.api import ListQuery
 
-    class UserFilterParam(FilterParam):
-        field: Literal['id', 'username', 'status_id']
+    class UserListQuery(ListQuery):
+        _sortable_fields = frozenset({'id', 'username', 'status_id', 'created_at'})
 
-    class UserListParams(ListParams):
-        sort: list[UserSortParam] | None = Field(None, description='Sorting parameters')
-        filters: list[UserFilterParam] | None = Field(None, description='Filtering parameters')
+        id: list[int] | None = Field(default=None, description='Filter by user IDs')
+        username: str | None = Field(default=None, description='Filter by username')
+        status_id: list[UserStatus] | None = Field(default=None, description='Filter by status IDs')
     ```
 
-    Then instantiate `app.core.api.ListParamsBuilder` and use it in a path operation function:
+    Then inject it into a path operation function with `Annotated[UserListQuery, Query()]`:
 
     ```python
-    from app.account.schemas.user import UserFilterParam, UserListParams, UserResponse, UserSortParam
-    from app.core.api import ListParamsBuilder, PaginatedResponse
+    from typing import Annotated
 
-    list_params_builder = ListParamsBuilder(UserListParams, UserSortParam, UserFilterParam)
+    from fastapi import Query
+
+    from app.account.schemas.user import UserListQuery, UserResponse
+    from app.core.api import PaginatedResponse
 
     @router.get('')
     async def get_list(
-        request: UserListParams = Depends(list_params_builder),
+        user_service: UserServiceDep,
+        query: Annotated[UserListQuery, Query()],
     ) -> PaginatedResponse[list[UserResponse]]:
+        users = await user_service.get_list(query.to_list_params(), UserResponse)
         ...
     ```
 
@@ -683,7 +687,7 @@ await logger.a_info('Something happened')
   - **POST** `/api/v1/account/auth/restore-password`
   - **POST** `/api/v1/account/auth/reset-password`
 - Users CRUD endpoints:
-  - **GET** `/api/v1/account/users?sort=id:desc,username:asc&page=1&per_page=3&filters=id:[1,2]`
+  - **GET** `/api/v1/account/users?sort=id:desc,username:asc&page=1&per_page=3&id=1&id=2`
   - **GET** `/api/v1/account/users/2`
 - Profile CRUD & verification endpoints:
   - **GET** `/api/v1/account/profile`

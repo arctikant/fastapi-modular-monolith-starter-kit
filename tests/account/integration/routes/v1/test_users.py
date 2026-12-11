@@ -27,7 +27,7 @@ class TestUsersRouter:
 
         response = await client.get(
             f'{app_config.API_V1_STR}/account/users/{users[1].id}',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
         body = response.json()
 
@@ -70,7 +70,7 @@ class TestUsersRouter:
 
         response = await client.get(
             f'{app_config.API_V1_STR}/account/users/123',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
         body = response.json()
 
@@ -87,11 +87,11 @@ class TestUsersRouter:
 
         response = await client.get(
             f'{app_config.API_V1_STR}/account/users',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             params={
                 'page': 2,
                 'per_page': 2,
-                'filters': f'status_id:{UserStatus.ACTIVE.value}',
+                'status_id': UserStatus.ACTIVE.value,
                 'sort': 'id:desc,username:asc',
             },
         )

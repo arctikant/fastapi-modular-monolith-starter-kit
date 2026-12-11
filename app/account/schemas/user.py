@@ -1,10 +1,9 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.account.enums import UserStatus
-from app.core.db import FilterParam, ListParams, SortParam
+from app.core.api import ListQuery
 
 
 class UserBase(BaseModel):
@@ -46,17 +45,12 @@ class PasswordResetRequest(BaseModel):
     password: str
 
 
-class UserSortParam(SortParam):
-    field: Literal['id', 'username', 'status_id', 'created_at']  # ty: ignore[incompatible-mutable-override]
+class UserListQuery(ListQuery):
+    _sortable_fields = frozenset({'id', 'username', 'status_id', 'created_at'})
 
-
-class UserFilterParam(FilterParam):
-    field: Literal['id', 'username', 'status_id']  # ty: ignore[incompatible-mutable-override]
-
-
-class UserListParams(ListParams):
-    sort: list[UserSortParam] | None = Field(None, description='Sorting parameters')  # type: ignore
-    filters: list[UserFilterParam] | None = Field(None, description='Filtering parameters')  # type: ignore
+    id: list[int] | None = Field(default=None, description='Filter by user IDs')
+    username: str | None = Field(default=None, description='Filter by username')
+    status_id: list[UserStatus] | None = Field(default=None, description='Filter by status IDs')
 
 
 # Responses

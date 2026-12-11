@@ -1,4 +1,4 @@
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,15 +21,22 @@ class BaseConfig(BaseSettings):
             return v
         raise ValueError(v)
 
-    def _check_default_secret(self, name: str) -> None:
-        if getattr(self, name) == 'changethis':
-            raise ValueError(f"The value of {name} is 'changethis', for security reasons, please change it.")
+    def _check_secret(self, name: str) -> None:
+        value = getattr(self, name)
+        if value is None:
+            return
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError(f'The value of {name} must not be empty.')
+            if stripped.lower() == 'changethis':
+                raise ValueError(f"The value of {name} is 'changethis', for security reasons, please change it.")
 
-    _default_secrets: list[str] = []
+    _default_secrets: ClassVar[list[str]] = []
 
     @model_validator(mode='after')
     def _enforce_non_default_secrets(self) -> Self:
         for name in self._default_secrets:
-            self._check_default_secret(name)
+            self._check_secret(name)
 
         return self

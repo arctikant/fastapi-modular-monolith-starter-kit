@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from faker import Faker
 from sqlalchemy import select
@@ -16,6 +18,7 @@ from app.core.db import (
     SortOrder,
     SortParam,
 )
+from tests.account.factories.token import TokenFactory
 from tests.factories.user import UserFactory
 
 
@@ -33,6 +36,7 @@ class TestBaseRepository:
     @pytest.fixture(autouse=True)
     def init_factories(self, db: AsyncSession) -> None:
         UserFactory._meta.sqlalchemy_session = db
+        TokenFactory._meta.sqlalchemy_session = db
 
     # Tests
 
@@ -262,3 +266,63 @@ class TestBaseRepository:
 
         assert created
         assert isinstance(created, User)
+
+    async def test_filter_none_uses_is_null(self, db: AsyncSession, repo: StubRepository) -> None:
+        user_without_pending = await UserFactory.create(pending_email=None)
+        await UserFactory.create(pending_email='pending@example.com')
+
+        matched = await repo.get_list(filters={'pending_email': None})
+        assert [user.id for user in matched] == [user_without_pending.id]
+        assert await repo.count(filters={'pending_email': None}) == 1
+        first_match = await repo.first(filters={'pending_email': None})
+        assert first_match and first_match.id == user_without_pending.id
+
+    async def test_first_limits_query_and_supports_joined_relations(
+        self, db: AsyncSession, repo: StubRepository
+    ) -> None:
+        user1 = await UserFactory.create()
+        await UserFactory.create()
+        await TokenFactory.create_batch_async(2, user=user1)
+
+        with patch.object(db, 'execute', wraps=db.execute) as execute_spy:
+            first_user = await repo.first()
+            assert first_user is not None
+            stmt = execute_spy.call_args.args[0]
+            assert 'LIMIT' in str(stmt)
+
+        joined_user = await repo.first(filters={'id': user1.id}, relations={'joined': ['tokens']})
+        assert joined_user is not None
+        assert joined_user.id == user1.id
+        assert len(joined_user.tokens) == 2
+
+    async def test_get_paginated_list_with_joined_one_to_many_relations(
+        self, db: AsyncSession, repo: StubRepository
+    ) -> None:
+        user1 = await UserFactory.create()
+        user2 = await UserFactory.create()
+        await TokenFactory.create_batch_async(3, user=user1)
+        await TokenFactory.create_batch_async(2, user=user2)
+
+        params_page_1 = ListParams(  # type: ignore[call-arg]
+            sort=[SortParam(field='id', order=SortOrder.asc)],
+            page=1,
+            per_page=1,
+        )
+        page_1 = await repo.get_paginated_list(params=params_page_1, relations={'joined': ['tokens']})
+
+        assert page_1.pagination.total == 2
+        assert len(page_1.items) == 1
+        assert page_1.items[0].id == user1.id
+        assert len(page_1.items[0].tokens) == 3
+
+        params_page_2 = ListParams(  # type: ignore[call-arg]
+            sort=[SortParam(field='id', order=SortOrder.asc)],
+            page=2,
+            per_page=1,
+        )
+        page_2 = await repo.get_paginated_list(params=params_page_2, relations={'joined': ['tokens']})
+
+        assert page_2.pagination.total == 2
+        assert len(page_2.items) == 1
+        assert page_2.items[0].id == user2.id
+        assert len(page_2.items[0].tokens) == 2

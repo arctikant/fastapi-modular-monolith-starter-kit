@@ -24,7 +24,7 @@ app/<module>/
 ├── repositories/                # BaseRepository[Model, CreateSchema, UpdateSchema] subclasses
 ├── routes/
 │   └── v1/                      # APIRouter per resource
-├── schemas/                     # Pydantic request, response, repo Create/Update, ListParams, and DTOs
+├── schemas/                     # Pydantic request, response, repo Create/Update, ListQuery, and DTOs
 ├── services/                    # Business logic & transaction boundaries (await repo.commit())
 └── emails/                      # Optional BaseTemplate subclasses (templates.py) + Jinja2 HTML views/
 ```
@@ -36,7 +36,7 @@ app/<module>/
   - Prefix `__tablename__` with module name in plural snake_case (`<module>_<entities>`, e.g., `account_users`).
   - Expose opaque public IDs via `external_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), unique=True, index=True, nullable=False, default=uuid4)` when internal sequential IDs shouldn't leak (see `app/core/jobs/models.py` and `app/core/files/models.py`).
 - **Schemas (`schemas/`):**
-  - Split cleanly: `*Base` (`ConfigDict(use_enum_values=True, from_attributes=True)`), `*CreateRequest` / `*UpdateRequest`, `*Response`, internal repository DTOs (`*Create` / `*Update`), cross-module `*DTO`, and optional `*SortParam` / `*FilterParam` / `*ListParams` (see `app/account/schemas/user.py`).
+  - Split cleanly: `*Base` (`ConfigDict(use_enum_values=True, from_attributes=True)`), `*CreateRequest` / `*UpdateRequest`, `*Response`, internal repository DTOs (`*Create` / `*Update`), cross-module `*DTO`, and optional `*ListQuery` (see `app/account/schemas/user.py`).
 - **Repositories (`repositories/`):**
   - Subclass `BaseRepository[Model, CreateSchema, UpdateSchema]`. Define `search_fields: tuple[str, ...] = (...)` to enable `search` in `get_paginated_list`.
   - Use `Model.select_not_deleted()` instead of `select(Model)` in custom queries on `SoftDeleteMixin` models.

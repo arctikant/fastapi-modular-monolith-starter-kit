@@ -1,16 +1,12 @@
-from fastapi import APIRouter, Depends
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
 
 from app.account.dependencies.services import ActiveUserGetter, UserServiceDep
-from app.account.schemas.user import (
-    UserFilterParam,
-    UserListParams,
-    UserResponse,
-    UserSortParam,
-)
+from app.account.schemas.user import UserListQuery, UserResponse
 from app.core.api import (
     ConfigurableRateLimiter,
     ErrorKey,
-    ListParamsBuilder,
     NotFoundException,
     PaginatedResponse,
     Response,
@@ -24,14 +20,13 @@ router = APIRouter(
     ]
 )
 
-list_params_builder = ListParamsBuilder(UserListParams, UserSortParam, UserFilterParam)
-
 
 @router.get('')
 async def get_list(
-    user_service: UserServiceDep, request: UserListParams = Depends(list_params_builder)
+    user_service: UserServiceDep,
+    query: Annotated[UserListQuery, Query()],
 ) -> PaginatedResponse[list[UserResponse]]:
-    users = await user_service.get_list(request, UserResponse)
+    users = await user_service.get_list(query.to_list_params(), UserResponse)
 
     return PaginatedResponse(data=users.items, meta=ResponseMeta(pagination=users.pagination))
 

@@ -1,8 +1,10 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from aiocache.serializers import JsonSerializer, PickleSerializer
 
 from app.core.services.cache.providers.aiocache.service import AioCacheService
+from app.core.services.cache.providers.aiocache.setup import cache_provider
 
 
 class TestAioCacheService:
@@ -32,3 +34,7 @@ class TestAioCacheService:
         await cache_service.delete('key')
 
         mock_cache.delete.assert_called_once_with('key')
+
+    def test_provider_uses_json_serializer(self) -> None:
+        assert isinstance(cache_provider.serializer, JsonSerializer)
+        assert not isinstance(cache_provider.serializer, PickleSerializer)

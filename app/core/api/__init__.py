@@ -7,7 +7,7 @@ from app.core.api.exceptions import (
     NotFoundException,
     RateLimitExceededException,
 )
-from app.core.api.list_params_builder import ListParamsBuilder
+from app.core.api.list_query import ListQuery
 from app.core.api.schemas import (
     PaginatedResponse,
     Response,
@@ -21,7 +21,7 @@ __all__ = [
     'GeneralException',
     'InvalidInput',
     'JobErrorKey',
-    'ListParamsBuilder',
+    'ListQuery',
     'NotAuthorizedException',
     'NotFoundException',
     'PaginatedResponse',

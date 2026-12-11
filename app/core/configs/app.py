@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import (
     AnyUrl,
@@ -12,8 +12,7 @@ from app.core.configs.base_config import BaseConfig
 
 
 class AppConfig(BaseConfig):
-    _default_secrets = [
-        'SECRET_KEY',
+    _default_secrets: ClassVar[list[str]] = [
         'POSTGRES_PASSWORD',
         'SMTP_USER',
         'SMTP_PASSWORD',
@@ -36,7 +35,6 @@ class AppConfig(BaseConfig):
         return f'https://{self.DOMAIN}'
 
     API_V1_STR: str = '/api/v1'
-    SECRET_KEY: str = ''
     BACKEND_CORS_ORIGINS: Annotated[list[AnyUrl] | str, BeforeValidator(BaseConfig._parse_list)] = []
     RATE_LIMITER_ENABLED: bool = True
 
@@ -94,7 +92,8 @@ class AppConfig(BaseConfig):
     QUEUE_REDIS_BROKER_URL: str = ''
     QUEUE_REDIS_RESULT_BACKEND: str = ''
 
-    LOG_LEVEL: str = 'ERROR'
+    LOG_LEVEL: str = 'INFO'
+    LOG_DIR: str = 'logs'
     LOG_HANDLERS: Annotated[list[Literal['stream', 'file']] | str, BeforeValidator(BaseConfig._parse_list)] = ['stream']
 
     S3_ENDPOINT_URL: str = 'http://rustfs:9000'

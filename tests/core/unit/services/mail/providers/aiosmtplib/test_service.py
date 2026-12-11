@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -98,6 +99,32 @@ class TestEmailsMailService:
             task=SendEmail,
             data={
                 'content': 'test_render',
-                'email_data': email_data,
+                'email_data': asdict(email_data),
             },
         )
+
+    @patch('app.core.services.mail.providers.aiosmtplib.tasks.aiosmtplib', new_callable=AsyncMock)
+    async def test_send_email_task_run_accepts_queued_dict(self, mock_aiosmtplib: AsyncMock) -> None:
+        email_data = EmailData(
+            subject='test_subject',
+            recipient='test_recipient',
+        )
+
+        await SendEmail().run(content='test_render', email_data=asdict(email_data))
+
+        mock_aiosmtplib.send.assert_called_once()
+        args, kwargs = mock_aiosmtplib.send.call_args
+        sent_message = args[0]
+        assert isinstance(sent_message, EmailMessage)
+        assert sent_message['From'] == f'{app_config.EMAIL_SENDER_NAME} <{app_config.EMAIL_SENDER_ADDRESS}>'
+        assert sent_message['To'] == email_data.recipient
+        assert sent_message['Subject'] == f'{app_config.PROJECT_NAME} | {email_data.subject}'
+        assert kwargs == smtp_config
+
+    def test_init_raises_runtime_error_when_not_configured(
+        self, mock_queue_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(app_config, 'EMAIL_SENDER_ADDRESS', None)
+
+        with pytest.raises(RuntimeError, match='Required Email configuration parameters are not set'):
+            AioSmtpLibMailService(queue_service=mock_queue_service)

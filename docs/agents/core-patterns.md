@@ -11,10 +11,10 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 - **`exclude_none=True` gotcha:** `BaseRepository.create()` and `update()` dump schemas via `model_dump(exclude_unset=True, exclude_none=True)`. To explicitly clear a nullable column to `None`, check `data.model_fields_set` in your repository override (pattern in `app/account/repositories/user.py`).
 - **Eager loading & pagination:** Pass `relations={'select': ['rel']}` (or `'joined'`, `'subquery'`) and `schema=MyDTO` to `get_paginated_list(params=..., schema=...)` to return `PaginatedResult[MyDTO]`. Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
 
-## List Endpoints (`app.core.api.ListParamsBuilder`)
+## List Endpoints (`app.core.api.ListQuery`)
 
-1. Subclass `SortParam` and `FilterParam` with `field: Literal[...]  # ty: ignore[incompatible-mutable-override]`, and subclass `ListParams` (`app/account/schemas/user.py`).
-2. Instantiate `list_params_builder = ListParamsBuilder(MyListParams, MySortParam, MyFilterParam)` and inject `request: MyListParams = Depends(list_params_builder)`.
+1. Subclass `ListQuery` (`app.core.api`), declare `_sortable_fields = frozenset({...})` and typed optional filter fields (`app/account/schemas/user.py`).
+2. Inject `query: Annotated[MyListQuery, Query()]` on the route and pass `query.to_list_params()` to the service.
 3. Return `PaginatedResponse(data=result.items, meta=ResponseMeta(pagination=result.pagination))` (see `app/account/routes/v1/users.py`).
 
 ## Rate Limiting & Caching

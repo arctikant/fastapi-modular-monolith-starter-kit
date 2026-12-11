@@ -11,7 +11,7 @@ caches.set_config(
             'endpoint': app_config.REDIS_HOST,
             'port': app_config.REDIS_PORT,
             'timeout': 1,
-            'serializer': {'class': 'aiocache.serializers.PickleSerializer'},
+            'serializer': {'class': 'aiocache.serializers.JsonSerializer'},
         }
     }
 )

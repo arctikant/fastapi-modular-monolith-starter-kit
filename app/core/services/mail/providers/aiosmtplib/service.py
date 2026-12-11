@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from email.message import EmailMessage
 
 import aiosmtplib
@@ -12,7 +13,8 @@ from app.core.services.queue import QueueResult, QueueServiceInterface
 
 class AioSmtpLibMailService(MailServiceInterface):
     def __init__(self, queue_service: QueueServiceInterface) -> None:
-        assert app_config.emails_configured, 'Required Email configuration parameters are not set'
+        if not app_config.emails_configured:
+            raise RuntimeError('Required Email configuration parameters are not set')
 
         self._queue_service = queue_service
 
@@ -31,5 +33,5 @@ class AioSmtpLibMailService(MailServiceInterface):
     async def queue(self, template: BaseTemplate, email_data: EmailData) -> QueueResult | None:
         return await self._queue_service.push(
             task=SendEmail,
-            data={'content': template.render(), 'email_data': email_data},
+            data={'content': template.render(), 'email_data': asdict(email_data)},
         )

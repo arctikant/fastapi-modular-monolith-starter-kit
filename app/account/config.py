@@ -1,8 +1,10 @@
+from typing import ClassVar
+
 from app.core.configs import BaseConfig
 
 
 class AccountConfig(BaseConfig):
-    _default_secrets = ['JWT_SECRET_KEY']
+    _default_secrets: ClassVar[list[str]] = ['JWT_SECRET_KEY']
 
     USER_REGISTRATION_ALLOWED: bool = False
 
