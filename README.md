@@ -441,6 +441,24 @@ async def index(queue_service: QueueServiceDep) -> Response:
 - Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
 - Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to the authenticated user).
 
+### File uploads
+
+**Used:**
+
+- Persistent file metadata table: `core_files` (`app.core.files.models.StorageFile`)
+- Direct-to-object-storage presigned upload flow: `FileService`
+- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.core.files.tasks`)
+
+**Key Notes:**
+
+- `app.core.files` coordinates DB records in `core_files` with object storage operations via `StorageServiceInterface`.
+- `FileStatus` (`INIT`, `SUCCESS`) and `FileType` live in `app/core/files/enums.py`. Register application-specific file types in `FileType` (or any custom `IntEnum`).
+- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.core.files`.
+- `FileService` is injected into routes/services via `FileServiceDep` (from `app.core.files.deps`), or constructed inside background workers via `build_file_service(session)`.
+- Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (which verifies ownership, expiration, and object existence/size via `head_object`).
+- `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
+- `CleanupExpiredFilesTask` runs daily at 03:00 UTC (`{'cron': '0 3 * * *'}`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
+
 ### Mail service
 
 **Used:**
@@ -520,6 +538,20 @@ from app.core.deps import logger
 
 await logger.a_info('Something happened')
 ```
+
+### Storage service
+
+**Used:**
+
+- Async S3 client: [aioboto3](https://aioboto3.readthedocs.io)
+- Local S3-compatible object storage: [RustFS](https://rustfs.com) (`rustfs` + `rustfs_init` in `docker-compose.yaml`)
+
+**Key Notes:**
+
+- `StorageServiceDep` from `app.core.deps` (or `get_storage_service()` from `app.core.services.storage`) provides an implementation of `StorageServiceInterface`.
+- `StorageServiceInterface` exposes `generate_presigned_put_url`, `generate_presigned_get_url` (with optional attachment filename sanitization), `head_object`, `put_object`, `get_object_bytes`, and `delete_object`.
+- `S3StorageService` separates `S3_ENDPOINT_URL` (used for internal server-to-S3 operations like `head_object`, `put_object`, `get_object_bytes`, `delete_object`) from `S3_PUBLIC_ENDPOINT_URL` (used to sign presigned URLs returned to clients), and supports configurable `S3_ADDRESSING_STYLE` (`path`, `virtual`, or `auto`).
+- On `docker compose up`, `rustfs_init` ensures `S3_TEMP_BUCKET` (`temp-upload`, with a 1-day expiration lifecycle rule) and `S3_MAIN_BUCKET` (`main-storage`) exist.
 
 ## Modules
 

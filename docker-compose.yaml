@@ -63,10 +63,57 @@ services:
     networks:
       - app-network
 
+  rustfs:
+    image: rustfs/rustfs:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - RUSTFS_VOLUMES=/data
+      - RUSTFS_ADDRESS=0.0.0.0:9000
+      - RUSTFS_CONSOLE_ADDRESS=0.0.0.0:9001
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:-rustfsadmin}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:-rustfsadmin}
+      - RUSTFS_CORS_ALLOWED_ORIGINS=${BACKEND_CORS_ORIGINS:-*}
+      - RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS=*
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  rustfs_init:
+    image: rustfs/rustfs:latest
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      - HOME=/tmp
+      - S3_ACCESS_KEY=${S3_ACCESS_KEY:-rustfsadmin}
+      - S3_SECRET_KEY=${S3_SECRET_KEY:-rustfsadmin}
+      - S3_TEMP_BUCKET=${S3_TEMP_BUCKET:-temp-upload}
+      - S3_MAIN_BUCKET=${S3_MAIN_BUCKET:-main-storage}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rc alias set local http://rustfs:9000 "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}" --bucket-lookup path &&
+        rc bucket create --ignore-existing local/"$${S3_TEMP_BUCKET}" &&
+        rc bucket create --ignore-existing local/"$${S3_MAIN_BUCKET}" &&
+        (rc bucket lifecycle rule list local/"$${S3_TEMP_BUCKET}" --json 2>/dev/null | jq -e '.rules | any(.status == "Enabled" and .expiration.days == 1)' >/dev/null || rc bucket lifecycle rule add --expiry-days 1 local/"$${S3_TEMP_BUCKET}")
+    networks:
+      - app-network
+    restart: "no"
+
 volumes:
   postgres_data:
   redis-data:
   venv_data:
+  rustfs_data:
 
 networks:
   app-network:

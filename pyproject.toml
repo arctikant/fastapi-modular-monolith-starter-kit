@@ -26,6 +26,7 @@ dependencies = [
   "taskiq-redis>=1.2.4",
   "jinja2>=3.1.6",
   "python-multipart>=0.0.34",
+  "aioboto3>=13.0.0",
 ]
 
 [project.optional-dependencies]

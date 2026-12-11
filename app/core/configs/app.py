@@ -19,6 +19,7 @@ class AppConfig(BaseConfig):
         'SMTP_PASSWORD',
         'EMAIL_SENDER_ADDRESS',
         'EMAIL_SENDER_NAME',
+        'S3_SECRET_KEY',
     ]
 
     ENVIRONMENT: Literal['local', 'staging', 'production', 'testing'] = 'local'
@@ -95,6 +96,15 @@ class AppConfig(BaseConfig):
 
     LOG_LEVEL: str = 'ERROR'
     LOG_HANDLERS: Annotated[list[Literal['stream', 'file']] | str, BeforeValidator(BaseConfig._parse_list)] = ['stream']
+
+    S3_ENDPOINT_URL: str = 'http://rustfs:9000'
+    S3_PUBLIC_ENDPOINT_URL: str = 'http://localhost:9000'
+    S3_ACCESS_KEY: str = 'rustfsadmin'
+    S3_SECRET_KEY: str = 'rustfsadmin'
+    S3_REGION: str = 'us-east-1'
+    S3_ADDRESSING_STYLE: Literal['auto', 'virtual', 'path'] = 'path'
+    S3_TEMP_BUCKET: str = 'temp-upload'
+    S3_MAIN_BUCKET: str = 'main-storage'
 
 
 app_config = AppConfig()
