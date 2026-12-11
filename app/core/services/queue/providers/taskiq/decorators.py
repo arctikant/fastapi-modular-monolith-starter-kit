@@ -15,7 +15,11 @@ class TaskiqQueuedDecorator:
         async def wrapper(*args, **kwargs):
             return await instance.run(*args, **kwargs)
 
-        functools.update_wrapper(wrapper, instance.run, assigned=("__doc__",), updated=())
+        functools.update_wrapper(wrapper, instance.run, assigned=('__doc__',), updated=())
 
-        self._broker.register_task(func=wrapper, task_name=cls.get_name())
+        schedule = cls.get_schedule()
+        if schedule:
+            self._broker.register_task(func=wrapper, task_name=cls.get_name(), schedule=schedule)
+        else:
+            self._broker.register_task(func=wrapper, task_name=cls.get_name())
         return cls

@@ -389,8 +389,9 @@ async def index(cache_service: CacheServiceDep) -> Response:
 
 - `@queued` decorator from `app.core.deps` should be used to define the queue task.
 - Each queue task should be inherited from `app.core.services.queue.BaseTask`, has a `__task_name__` attribute and implements `run(...)` method.
+- Periodic/scheduled tasks can define `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '...'}]` on a `BaseTask` subclass; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
 - `QueueService` dependency from `app.core.deps` should be used to retrieve an instance that implements `app.core.services.queue.QueueServiceInterface` from FastAPI DI system.
-- All module tasks should be placed into `tasks.py` in our module. Then we should import `tasks.py` from our modules into `app.core.tasks.py` to make them visible for queue workers.
+- All module tasks should be placed into `tasks.py` in our module. Then we should import `tasks.py` from our modules into `app.core.tasks.py` to make them visible for queue workers and the scheduler.
 
 Here is how queue tasks might look like:
 

@@ -47,6 +47,14 @@ services:
     networks:
       - app-network
 
+  queue_scheduler:
+    image: app:latest
+    volumes:
+      - .:/app
+    command: taskiq scheduler app.core.services.queue.providers.taskiq.setup:scheduler app.core.tasks
+    networks:
+      - app-network
+
   mailhog:
     image: mailhog/mailhog
     ports:

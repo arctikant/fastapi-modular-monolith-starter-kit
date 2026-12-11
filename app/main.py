@@ -48,6 +48,7 @@ if app_config.BACKEND_CORS_ORIGINS:
         allow_credentials=True,
         allow_methods=['*'],
         allow_headers=['*'],
+        expose_headers=['Retry-After'],
     )
 
 # Register exception handlers
