@@ -56,6 +56,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
   - [Package manager and deployment](#package-manager-and-deployment)
   - [Static code analyzers, linters and formatters](#static-code-analyzers-linters-and-formatters)
   - [Testing](#testing)
+  - [AI-Assisted Development](#ai-assisted-development)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -779,6 +780,15 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 - `docker compose exec web coverage run -m pytest` — run tests with coverage
 - `docker compose exec web coverage report` — print coverage summary
 - `docker compose exec web coverage html` — generate an HTML coverage report
+
+### AI-Assisted Development
+
+This starter kit uses progressive disclosure to keep coding-agent instructions token-efficient across tools (Codex, Cursor, Antigravity, Claude Code, Copilot, etc.):
+
+- [`AGENTS.md`](AGENTS.md) provides compact architectural boundaries, mandatory central wiring checklists, key conventions, and verification commands.
+- [`docs/agents/`](docs/agents/) contains focused on-demand guides ([`new-module.md`](docs/agents/new-module.md), [`core-patterns.md`](docs/agents/core-patterns.md), [`testing.md`](docs/agents/testing.md)) that agents read only when relevant to the task.
+
+After forking the repository, fill in the **Project Context (Customize After Forking)** section at the top of `AGENTS.md` with your application's domain, custom modules, and project-specific invariants.
 
 ## Contributing
 

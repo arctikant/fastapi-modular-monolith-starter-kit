@@ -1,0 +1,81 @@
+# AGENTS.md
+
+FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built around **Layered Architecture**, **Modular Monolith** boundaries, and **pragmatic simplicity** over unnecessary abstraction.
+
+## Project Context (Customize After Forking)
+
+<!-- Replace or fill in after forking; keep concise to preserve token budget. -->
+- **Domain:** <!-- e.g., B2B SaaS invoicing API -->
+- **Built-in Modules:** `app/account/` (auth, JWT + DB tokens, registration, verification, password reset, profile, users), `app/core/` (shared infra, `jobs`, `files`, provider-abstracted services).
+- **Custom Modules:** <!-- e.g., `app/billing/` (invoices, Stripe webhooks), `app/catalog/` (products) -->
+- **Project-Specific Invariants:** <!-- e.g., All monetary amounts stored as integer cents; multi-tenant scoping by `org_id` -->
+- **Workspace / Shared Docs:** <!-- Optional if embedded in a monorepo: e.g., see `../AGENTS.md` and `../docs/README.md` -->
+
+## Architecture & Ideology (Non-Negotiable)
+
+- **Intra-module layering:** `routes -> services -> repositories -> models`, using Pydantic `schemas` at API and module boundaries and optional `policies/` for action access checks.
+- **Strict cross-module boundaries:** A module must **never** import another module's `models`, `repositories`, `services`, or internal dependencies (`dependencies/`).
+  - **Sync cross-module calls:** Import exclusively from `app/<module>/__init__.py` (e.g., `AccountGateway`, `ActiveUser`, `CurrentUser`, `UserDTO` from `app.account`). Gateways expose Pydantic DTOs — never ORM models.
+  - **Async cross-module calls:** Dispatch `BaseEvent` subclasses via `EventsServiceDep` and subscribe via `@listener` in `listeners.py`.
+- **Pragmatic compromises (do NOT over-abstract):**
+  - Stick to FastAPI's built-in DI (`Depends` / `Annotated`). Never add external DI containers.
+  - `AsyncSession` is intentionally shared across repositories within a service so services manage multi-repository transactions (`await repo.commit()` at the service boundary). Do not wrap SQLAlchemy in a Unit-of-Work layer.
+- **Async-first I/O:** All DB, Redis, SMTP, S3, HTTP, and queue I/O must be async. Never introduce blocking I/O inside routes or async Taskiq tasks.
+- **Canonical reference:** Treat `app/account/` as the live golden example for module layout, naming, DI, and conventions.
+
+## Central Wiring Checklists (Mandatory on Additions)
+
+| When adding... | Required central updates |
+|---|---|
+| SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/core/models.py`; generate & review Alembic migration; add `delete(Model)` in FK-safe order to `db` fixture teardown in `tests/conftest.py` |
+| Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/core/routers.py` under `router_v1` |
+| Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/core/listeners.py` |
+| Background/cron task (`@queued` `BaseTask` in `app/<mod>/tasks.py`) | Import module tasks in `app/core/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
+| Upload type | Add enum member to `FileType` (`app/core/files/enums.py`) and register `UploadPolicy` via `register_upload_policy(...)` at startup |
+| Background job type | Add enum member to `JobType` (`app/core/jobs/enums.py`) |
+| API / job error key | Add `<domain>.<snake_case>` to `ErrorKey` or `JobErrorKey` (`app/core/api/error_keys.py`) |
+| Environment variable | Add typed field to `AppConfig` (`app/core/configs/app.py`) or module `config.py` (`BaseConfig`), document in `.sample.env`, and set test-safe default in `.test.env` if needed |
+| Startup / seed script | Keep idempotent; invoke from `prestart.sh` or `app/initial_data.py` (run as `python -m app.<...>`) |
+
+## Key Coding & API Conventions
+
+- **API responses & errors:** Return `Response[T]` or `PaginatedResponse[list[T]]` (`app.core.api`). Raise `GeneralException` subclasses (`InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`, or module exceptions like `ActionNotAllowed`) with `error_key` — never raise raw `HTTPException`.
+- **Repository staging vs committing:** `BaseRepository.create()`, `update()`, and `save()` are **synchronous** (stage in session); `delete()`, `delete_all()`, `flush()`, `commit()`, and `refresh()` are **async**. `create()` and `update()` call `model_dump(exclude_unset=True, exclude_none=True)` — explicit `None` field clears must be applied explicitly (see `app/account/repositories/user.py`).
+- **Auth dependencies:** Inside `app/account/` use `ActiveUserDep` / `CurrentUserDep` (ORM `User`); in all other modules import `ActiveUser` / `CurrentUser` from `app.account` (`UserDTO`).
+- **Config secrets:** List sensitive fields in `_default_secrets` on `BaseConfig` subclasses so `'changethis'` is rejected.
+- **Linter/type rules:** Configured in `pyproject.toml` (Ruff + `ty`, 120-char lines, single quotes). Do not duplicate or bypass config rules unnecessarily.
+- **Tests:** Keep tests solid, but lean — prioritize critical invariants, permissions, edge cases, and error paths over boilerplate. Mirror `app/` under `tests/<module>/{unit,integration}/`; factories subclass `AsyncSQLAlchemyModelFactory` (`tests/factories/async_alchemy_factory.py`) and bind `_meta.sqlalchemy_session = db` in an `autouse` fixture.
+- **Docs hygiene:** Use repo-relative backtick paths in docs (never machine-specific `file://` URIs) and favor contracts/invariants over large code snippets.
+- **Git safety:** Do not run `git add`, `git commit`, `git push`, or `git pull` unless explicitly requested by the user.
+
+## Commands & Verification Loop
+
+Run from repo root locally (`uv run ...`) or inside the container (`docker compose exec web ...`, e.g. when no local `.venv` exists):
+
+```bash
+# Lint & format check (fix with: ruff check --fix . && ruff format <changed_files>)
+uv run ruff check . && uv run ruff format --check <changed_files>
+
+# Static type check
+uv run ty check
+
+# Tests (requires running Postgres/test DB from .test.env via docker compose)
+docker compose exec web pytest
+docker compose exec web pytest tests/<path_or_test_file>.py
+
+# Alembic migrations (after importing model in app/core/models.py)
+docker compose exec web alembic revision --autogenerate -m "<message>"
+docker compose exec web alembic upgrade head
+docker compose exec web alembic downgrade -1
+```
+
+Always run `ruff check`, `ty check`, and relevant `pytest` targets after code changes. Always inspect autogenerated Alembic migrations before finishing.
+
+## On-Demand Guides (Read Only When Relevant)
+
+| Task | Guide |
+|---|---|
+| Creating or refactoring a domain module, gateway, or policy | `docs/agents/new-module.md` (+ inspect `app/account/`) |
+| Using DB pagination, jobs, file uploads, events, queues, cache, mail, rate limits, logging, config | `docs/agents/core-patterns.md` |
+| Writing unit/integration tests or factories | `docs/agents/testing.md` |
+| Human project overview & Docker quickstart | `README.md` |

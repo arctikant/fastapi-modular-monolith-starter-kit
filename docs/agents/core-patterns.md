@@ -1,0 +1,61 @@
+# Guide: Core Infrastructure Patterns
+
+Reference for built-in capabilities under `app/core/`. Import DI aliases and decorators from `app.core.deps` unless noted otherwise.
+
+## Database & `BaseRepository` (`app.core.db`)
+
+- **Session injection:** Use `DBSessionDep` (`app.core.deps`) in FastAPI dependencies. In Taskiq tasks (outside FastAPI DI), open a session with `async with async_session() as session:` from `app.core.db.session`.
+- **Sync vs async repository methods:**
+  - **Synchronous (stage in session):** `create(schema)`, `update(model, schema)`, `save(model)`.
+  - **Async (execute on DB):** `get(...)`, `first(...)`, `exists(...)`, `count(...)`, `get_list(...)`, `get_paginated_list(...)`, `delete(...)`, `delete_all(...)`, `refresh(...)`, `flush()`, `commit()`.
+- **`exclude_none=True` gotcha:** `BaseRepository.create()` and `update()` dump schemas via `model_dump(exclude_unset=True, exclude_none=True)`. To explicitly clear a nullable column to `None`, check `data.model_fields_set` in your repository override (pattern in `app/account/repositories/user.py`).
+- **Eager loading & pagination:** Pass `relations={'select': ['rel']}` (or `'joined'`, `'subquery'`) and `schema=MyDTO` to `get_paginated_list(params=..., schema=...)` to return `PaginatedResult[MyDTO]`. Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
+
+## List Endpoints (`app.core.api.ListParamsBuilder`)
+
+1. Subclass `SortParam` and `FilterParam` with `field: Literal[...]  # ty: ignore[incompatible-mutable-override]`, and subclass `ListParams` (`app/account/schemas/user.py`).
+2. Instantiate `list_params_builder = ListParamsBuilder(MyListParams, MySortParam, MyFilterParam)` and inject `request: MyListParams = Depends(list_params_builder)`.
+3. Return `PaginatedResponse(data=result.items, meta=ResponseMeta(pagination=result.pagination))` (see `app/account/routes/v1/users.py`).
+
+## Rate Limiting & Caching
+
+- **Rate limiter:** Attach `Depends(ConfigurableRateLimiter(times=..., seconds=...))` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`).
+- **Caching:** Decorate path operations with `@cached(ttl=60, key_builder=...)` or inject `CacheServiceDep` (`await cache.get(key)`, `await cache.set(key, value, ttl=...)`, `await cache.delete(key)`).
+
+## Exceptions & Error Keys (`app.core.api`)
+
+- Raise `GeneralException` subclasses handled by `app/core/exception_handlers.py`:
+  - `InvalidInput` (default `400`), `NotFoundException` (`404`), `NotAuthorizedException` (`401`), `RateLimitExceededException` (`429`), or `ActionNotAllowed` (`403`, `app.account.exceptions`).
+- Pass an `ErrorKey` enum value (`app/core/api/error_keys.py`) plus optional `error_params` and `headers`. Never raise raw `fastapi.HTTPException`.
+
+## Domain Events & Listeners
+
+- **Define event:** Subclass `BaseEvent` (`app.core.services.events`) with `__event_name__ = '<domain>_<event>'` (see `app/account/events.py`).
+- **Dispatch:** Inject `EventsServiceDep` and call `events_service.dispatch(MyEvent(...))` (synchronous call, typically right after `await repo.commit()`).
+- **Listen:** Decorate async handlers in `app/<mod>/listeners.py` with `@listener(MyEvent)` receiving `ListenedEvent(name, data)` (`app.core.services.events`). Import the module's `listeners` in `app/core/listeners.py`.
+
+## Queue Tasks & Cron Scheduling
+
+- **Define task:** Subclass `BaseTask` (`app.core.services.queue`), decorate with `@queued`, set `__task_name__ = '<mod>.<action>'`, and implement `async def run(self, ...)`. For cron schedules, add `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '0 3 * * *'}]` (see `app/core/files/tasks.py`).
+- **Register & enqueue:** Import the module's `tasks` in `app/core/tasks.py`. Push tasks via `QueueServiceDep` (`await queue_service.push(task=MyTask, data={...})`).
+- **Worker DI rule:** Taskiq workers cannot use FastAPI `Depends`. Always construct sessions with `async_session()` and services with `build_*_service(session)` helpers (e.g., `build_job_service`, `build_file_service`).
+
+## Persistent Background Jobs (`app.core.jobs`)
+
+- Add new job types to `JobType` (`app/core/jobs/enums.py`).
+- Start a tracked job from an endpoint/service via `JobServiceDep`: `await job_service.start_job(user_id=user.id, type_id=JobType.MY_JOB, task=MyTask, meta={...}, task_data={...})`. This persists a `PENDING` row in `core_jobs`, injects `job_id` into `task_data`, and marks `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing raises.
+- Inside the worker task, use `build_job_service(session)` (`app.core.jobs.deps`) and call `mark_running(job_id, meta_patch=...)`, `update_progress(job_id, meta_patch=...)`, `mark_completed(...)`, `mark_failed(job_id, error=..., error_key=..., error_params=...)`, or `mark_cancelled(...)`.
+- Polling endpoint `GET /api/v1/jobs/{external_id}` (`app/core/jobs/routes.py`) is already wired and scoped to `ActiveUser.id`.
+
+## Direct-to-Storage Uploads (`app.core.files`)
+
+- Add file types to `FileType` (`app/core/files/enums.py`).
+- Define an `UploadPolicy` (`app/core/files/policies.py`: `upload_type`, `file_type`, `bucket_attr`, `key_prefix`, `allowed_extensions`, `allowed_content_types`, `extension_content_types`, `max_size_bytes`, `ttl`, optional async `pre_sign_guard`) and register it at module startup via `register_upload_policy(...)`.
+- Presigned upload flow is already exposed at `POST /api/v1/storage/upload-url` and `POST /api/v1/storage/files/{external_id}/finish`. Use `FileServiceDep` / `build_file_service(session)` for `create_download_url`, `get_content`, and `delete`. `CleanupExpiredFilesTask` purges expired/stale files daily.
+
+## Mail, Storage, Logging & Config
+
+- **Mail:** Subclass `BaseTemplate` (`app.core.services.mail`) implementing `_get_dir()` and `_get_name()` (`app/account/emails/templates.py`); inject `MailServiceDep` and call `await mail_service.send(template=..., email_data=EmailData(...))` or `.queue(...)`.
+- **Storage:** Inject `StorageServiceDep` for raw S3 calls (`S3_ENDPOINT_URL` for internal calls, `S3_PUBLIC_ENDPOINT_URL` for presigned client URLs).
+- **Logging:** Import `logger` from `app.core.deps`; use `await logger.a_info(...)`, `await logger.a_exception(...)` in async paths.
+- **Config:** Inherit `BaseConfig` (`app.core.configs`), put secret field names in `_default_secrets`, and keep `.sample.env` and `.test.env` in sync.
