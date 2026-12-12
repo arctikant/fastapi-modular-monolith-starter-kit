@@ -9,7 +9,7 @@ from app.core.db.base_repository import (
     SortParam,
 )
 from app.core.db.exceptions import DatabaseException
-from app.core.db.session import get_session
+from app.core.db.session import async_session
 
 __all__ = [
     'BaseRepository',
@@ -21,6 +21,6 @@ __all__ = [
     'PaginatedResult',
     'BaseModel',
     'SoftDeleteMixin',
-    'get_session',
+    'async_session',
     'DatabaseException',
 ]

@@ -33,6 +33,8 @@ class TestUsersRouter:
 
         assert response.status_code == http_status.HTTP_200_OK
         assert body['code'] == ResponseStatus.SUCCESS.value
+        assert 'email' not in body['data']
+        assert 'pending_email' not in body['data']
 
         schema = {
             'code': {'type': 'integer'},
@@ -42,8 +44,6 @@ class TestUsersRouter:
                 'schema': {
                     'id': {'type': 'integer'},
                     'username': {'type': 'string'},
-                    'email': {'type': 'string'},
-                    'pending_email': {'type': 'string', 'nullable': True, 'required': False},
                     'status_id': {'type': 'integer'},
                 },
             },
@@ -104,6 +104,9 @@ class TestUsersRouter:
         assert body['meta']['pagination']['total'] == 4
         assert body['meta']['pagination']['page'] == 2
         assert body['meta']['pagination']['per_page'] == 2
+        for item in body['data']:
+            assert 'email' not in item
+            assert 'pending_email' not in item
 
         schema = {
             'code': {'type': 'integer'},
@@ -115,8 +118,6 @@ class TestUsersRouter:
                     'schema': {
                         'id': {'type': 'integer'},
                         'username': {'type': 'string'},
-                        'email': {'type': 'string'},
-                        'pending_email': {'type': 'string', 'nullable': True, 'required': False},
                         'status_id': {'type': 'integer'},
                     },
                 },

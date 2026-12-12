@@ -1,16 +1,17 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, SmallInteger, String
+from sqlalchemy import BigInteger, DateTime, ForeignKey, SmallInteger, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.account.security import verify_hash
+from app.account.security import verify_token_hash
 from app.core.db import BaseModel
 
 
 class Token(BaseModel):
     __tablename__ = 'account_tokens'
 
-    token: Mapped[str] = mapped_column(String(24), primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    token: Mapped[str] = mapped_column(String(24), unique=True, index=True, nullable=False)
     hash: Mapped[str] = mapped_column(String(255))
     user_id: Mapped[int] = mapped_column(ForeignKey('account_users.id'), index=True)
     type_id: Mapped[int] = mapped_column(SmallInteger, index=True)
@@ -22,4 +23,4 @@ class Token(BaseModel):
         return self.expires_at < datetime.now(UTC)
 
     def verify(self, token: str) -> bool:
-        return verify_hash(token, self.hash)
+        return verify_token_hash(token, self.hash)

@@ -35,7 +35,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 | Background job type | Add enum member to `JobType` (`app/core/jobs/enums.py`) |
 | API / job error key | Add `<domain>.<snake_case>` to `ErrorKey` or `JobErrorKey` (`app/core/api/error_keys.py`) |
 | Environment variable | Add typed field to `AppConfig` (`app/core/configs/app.py`) or module `config.py` (`BaseConfig`), document in `.sample.env`, and set test-safe default in `.test.env` if needed |
-| Startup / seed script | Keep idempotent; invoke from `prestart.sh` or `app/initial_data.py` (run as `python -m app.<...>`) |
+| Startup / seed script | Keep idempotent; invoke from `prestart.sh` (run as `python -m app.<...>`) |
 
 ## Key Coding & API Conventions
 

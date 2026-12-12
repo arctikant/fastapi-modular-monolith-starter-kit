@@ -36,13 +36,17 @@ class UserUpdateRequest(BaseModel):
     password: str | None = Field(default=None, min_length=8)
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=1)
+
+
 class PasswordRestoreRequest(BaseModel):
     email: EmailStr
 
 
 class PasswordResetRequest(BaseModel):
-    token: str
-    password: str
+    token: str = Field(min_length=1)
+    password: str = Field(min_length=8)
 
 
 class UserListQuery(ListQuery):
@@ -60,16 +64,31 @@ class UserResponse(UserBase):
     id: int
 
 
+class PublicUserResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True, from_attributes=True)
+
+    id: int
+    username: str
+    status_id: UserStatus
+
+
 # Repository DTOs
 
 
-class UserCreate(UserCreateRequest):
-    status_id: UserStatus | None = None
-    password: str | None = Field(default=None, min_length=8)  # type: ignore
+class UserCreate(BaseModel):
+    model_config = ConfigDict(use_enum_values=True, from_attributes=True)
+
+    username: str = Field(min_length=3, max_length=50)
+    email: EmailStr
     password_hash: str | None = None
+    status_id: UserStatus | None = None
 
 
-class UserUpdate(UserUpdateRequest):
+class UserUpdate(BaseModel):
+    model_config = ConfigDict(use_enum_values=True, from_attributes=True)
+
+    username: str | None = Field(default=None, min_length=3, max_length=50)
+    email: EmailStr | None = None
     pending_email: EmailStr | None = None
     status_id: UserStatus | None = None
     password_hash: str | None = None

@@ -6,6 +6,7 @@ from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.account.config import account_config
 from app.core.api import ErrorKey, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
@@ -27,7 +28,7 @@ class TestProfileRouter:
 
         response = await client.get(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
         body = response.json()
 
@@ -52,7 +53,7 @@ class TestProfileRouter:
 
         response = await client.patch(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             json={'username': 'new_username'},
         )
         body = response.json()
@@ -72,22 +73,29 @@ class TestProfileRouter:
         # Wrong current_password fails with 400
         bad_response = await client.patch(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             json={'current_password': 'wrong_password', 'password': 'newpassword123'},
         )
         assert bad_response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert bad_response.json()['error_key'] == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
 
-        # Correct current_password succeeds
+        # Correct current_password succeeds and revokes existing refresh tokens
         ok_response = await client.patch(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             json={
                 'current_password': UserFactory.get_password(),
                 'password': 'newpassword123',
             },
         )
         assert ok_response.status_code == http_status.HTTP_200_OK
+
+        refresh_response = await client.post(
+            f'{app_config.API_V1_STR}/account/auth/refresh-token',
+            json={'refresh_token': tokens['refresh_token']['token']},
+        )
+        assert refresh_response.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert refresh_response.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
 
     async def test_unauthorized_user_cant_update_profile(self, client: AsyncClient):
         response = await client.patch(
@@ -107,7 +115,7 @@ class TestProfileRouter:
 
         response = await client.delete(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
         body = response.json()
 
@@ -138,7 +146,7 @@ class TestProfileRouter:
         ) as mock_queue:
             response = await client.patch(
                 f'{app_config.API_V1_STR}/account/profile',
-                headers={'Authorization': f"Bearer {tokens['access_token']}"},
+                headers={'Authorization': f'Bearer {tokens["access_token"]}'},
                 json={'email': 'requested@example.com'},
             )
         body = response.json()
@@ -152,14 +160,14 @@ class TestProfileRouter:
         assert user.email == 'current@example.com'
         assert user.pending_email == 'requested@example.com'
 
-        # Confirming via verify-email promotes pending_email to primary email
+        # Confirming via POST /verify-email promotes pending_email to primary email
         token = mock_queue.call_args.kwargs['template'].link.split('token=')[1]
-        verify_response = await client.get(
+        verify_response = await client.post(
             f'{app_config.API_V1_STR}/account/auth/verify-email',
-            params={'token': token},
+            json={'token': token},
         )
-        assert verify_response.status_code == http_status.HTTP_307_TEMPORARY_REDIRECT
-        assert verify_response.headers['location'] == app_config.FRONTEND_VERIFY_EMAIL_SUCCESS_URL
+        assert verify_response.status_code == http_status.HTTP_200_OK
+        assert verify_response.json()['code'] == ResponseStatus.SUCCESS.value
 
         await db.refresh(user)
         assert user.email == 'requested@example.com'
@@ -171,7 +179,7 @@ class TestProfileRouter:
 
         response = await client.patch(
             f'{app_config.API_V1_STR}/account/profile',
-            headers={'Authorization': f"Bearer {tokens['access_token']}"},
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             json={'cancel_pending_email': True},
         )
         body = response.json()
@@ -192,7 +200,11 @@ class TestProfileRouter:
         ) as mock_queue:
             response = await client.post(
                 f'{app_config.API_V1_STR}/account/profile/resend-verification',
-                headers={'Authorization': f"Bearer {tokens['access_token']}"},
+                headers={'Authorization': f'Bearer {tokens["access_token"]}'},
+            )
+            limited_response = await client.post(
+                f'{app_config.API_V1_STR}/account/profile/resend-verification',
+                headers={'Authorization': f'Bearer {tokens["access_token"]}'},
             )
         body = response.json()
 
@@ -200,6 +212,11 @@ class TestProfileRouter:
         assert body['code'] == ResponseStatus.SUCCESS.value
         assert body['message'] == 'Verification email successfully sent'
         mock_queue.assert_awaited_once()
+
+        assert limited_response.status_code == http_status.HTTP_400_BAD_REQUEST
+        limited_body = limited_response.json()
+        assert limited_body['error_key'] == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
+        assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
 
     def _validate_profile_response_structure(self, body: dict) -> bool:
         schema = {

@@ -7,7 +7,7 @@ from sqlalchemy.sql.functions import count
 from app.account.models.user import User, UserStatus
 from app.account.repositories.user import UserRepository
 from app.account.schemas.user import UserCreate, UserUpdate
-from app.account.security import verify_hash
+from app.account.security import hash_password
 from app.core.db.exceptions import DatabaseException
 from tests.factories.user import UserFactory
 
@@ -54,10 +54,11 @@ class TestUserRepository:
 
     async def test_create(self, db: AsyncSession, faker: Faker, repo: UserRepository) -> None:
         # Can create
+        password_hash = await hash_password(faker.password())
         user_data = UserCreate(
             email=faker.email(),
             username=faker.user_name(),
-            password=faker.password(),
+            password_hash=password_hash,
         )
         repo.create(user_data)
         await repo.commit()
@@ -68,8 +69,7 @@ class TestUserRepository:
         assert created
         assert created.email == user_data.email
         assert created.username == user_data.username
-        assert user_data.password is not None
-        assert verify_hash(data=user_data.password, hashed_data=created.password_hash)
+        assert created.password_hash == password_hash
 
         # Can't create duplicate
         with pytest.raises(DatabaseException, match='Database error occurred'):
@@ -81,12 +81,13 @@ class TestUserRepository:
 
     async def test_update(self, db: AsyncSession, faker: Faker, repo: UserRepository) -> None:
         user = await UserFactory.create(pending_email='pending@example.com')
+        new_password_hash = await hash_password(faker.password())
 
         user_data = UserUpdate(
             email=faker.email(),
             pending_email=None,
             username=faker.user_name(),
-            password=faker.password(),
+            password_hash=new_password_hash,
             status_id=UserStatus.INACTIVE,
         )
         repo.update(model=user, data=user_data)
@@ -100,25 +101,27 @@ class TestUserRepository:
         assert updated.pending_email is None
         assert updated.username == user.username
         assert updated.status_id == UserStatus.INACTIVE.value
-        assert user_data.password is not None
-        assert verify_hash(data=user_data.password, hashed_data=updated.password_hash)
+        assert updated.password_hash == new_password_hash
 
-    async def test_authenticate(self, db: AsyncSession, repo: UserRepository, faker: Faker) -> None:
-        user = await UserFactory.create()
-        password = UserFactory.get_password()
+    async def test_soft_delete_allows_reusing_email_and_username(self, db: AsyncSession, repo: UserRepository) -> None:
+        original = await UserFactory.create(email='reuse@example.com', username='reusable_user')
 
-        # Can authenticate
-        authenticated = await repo.authenticate(email=user.email, password=password)
+        await repo.delete(model=original)
+        await repo.commit()
+        await db.refresh(original)
 
-        assert authenticated
-        assert authenticated.id == user.id
+        assert original.deleted_at is not None
+        assert original.deleted_at.tzinfo is not None
 
-        # Can't authenticate with wrong password
-        not_authenticated = await repo.authenticate(email=user.email, password=faker.password())
+        replacement = repo.create(
+            UserCreate(
+                email='reuse@example.com',
+                username='reusable_user',
+                password_hash=await hash_password('1234567890'),
+            )
+        )
+        await repo.commit()
 
-        assert not_authenticated is None
-
-        # Can't authenticate with not existing email
-        not_found = await repo.authenticate(email=faker.email(), password=password)
-
-        assert not_found is None
+        assert replacement.id != original.id
+        assert await repo.get_by_email('reuse@example.com') == replacement
+        assert await repo.get_by_username('reusable_user') == replacement

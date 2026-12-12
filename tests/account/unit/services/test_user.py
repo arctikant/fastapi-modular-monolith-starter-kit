@@ -11,8 +11,8 @@ from app.account.events import UserDeleted
 from app.account.exceptions import InvalidInput
 from app.account.models.token import Token
 from app.account.models.user import User
-from app.account.schemas.user import UserUpdate
-from app.account.security import verify_hash
+from app.account.schemas.user import UserUpdateRequest
+from app.account.security import verify_password
 from app.account.services.auth import AuthService
 from app.account.services.user import UserService
 from app.core.api import ErrorKey
@@ -60,8 +60,10 @@ class TestUserService:
 
     async def test_update(self, db: AsyncSession, user_service: UserService) -> None:
         users = await UserFactory.create_batch_async(2)
+        await TokenFactory.create(user=users[0], type_id=TokenType.REFRESH)
+        await TokenFactory.create(user=users[0], type_id=TokenType.REFRESH)
         new_username = 'new_username'
-        user_data = UserUpdate(username=new_username)
+        user_data = UserUpdateRequest(username=new_username)
 
         await user_service.update(users[0], user_data)
 
@@ -69,14 +71,14 @@ class TestUserService:
         assert updated and updated.username == new_username
 
         # Check that cannot change email to existing one
-        user_data = UserUpdate(email=users[1].email)
+        user_data = UserUpdateRequest(email=users[1].email)
 
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
             await user_service.update(users[0], user_data)
         assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
 
         # Check that cannot change username to existing one
-        user_data = UserUpdate(username=users[1].username)
+        user_data = UserUpdateRequest(username=users[1].username)
 
         with pytest.raises(InvalidInput, match='Username is already in use') as exc:
             await user_service.update(users[0], user_data)
@@ -84,27 +86,34 @@ class TestUserService:
 
         # Check that cannot change password without current_password or with wrong current_password
         with pytest.raises(InvalidInput, match='Current password is incorrect') as exc:
-            await user_service.update(users[0], UserUpdate(password='newpassword123'))
+            await user_service.update(users[0], UserUpdateRequest(password='newpassword123'))
         assert exc.value.error_key == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
 
         with pytest.raises(InvalidInput, match='Current password is incorrect') as exc:
             await user_service.update(
                 users[0],
-                UserUpdate(current_password='wrong_password', password='newpassword123'),
+                UserUpdateRequest(current_password='wrong_password', password='newpassword123'),
             )
         assert exc.value.error_key == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
 
-        # Check that can change password with valid current_password
+        # Check that can change password with valid current_password and revokes refresh tokens
         await user_service.update(
             users[0],
-            UserUpdate(
+            UserUpdateRequest(
                 current_password=UserFactory.get_password(),
                 password='newpassword123',
             ),
         )
         updated = await db.get(User, users[0].id)
         assert updated and updated.password_hash
-        assert verify_hash(data='newpassword123', hashed_data=updated.password_hash)
+        assert await verify_password(password='newpassword123', hashed_password=updated.password_hash)
+
+        remaining_refresh = await db.scalar(
+            select(count())
+            .select_from(Token)
+            .where(Token.user_id == users[0].id, Token.type_id == TokenType.REFRESH.value)
+        )
+        assert remaining_refresh == 0
 
     async def test_update_email_flow(self, db: AsyncSession, user_service: UserService) -> None:
         auth_service = MagicMock(spec=AuthService)
@@ -116,16 +125,16 @@ class TestUserService:
 
         # Cannot use existing email
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
-            await user_service.update(user, UserUpdate(email='other@example.com'))
+            await user_service.update(user, UserUpdateRequest(email='other@example.com'))
         assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
 
         # Cannot use another user's pending email
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
-            await user_service.update(user, UserUpdate(email='other_pending@example.com'))
+            await user_service.update(user, UserUpdateRequest(email='other_pending@example.com'))
         assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
 
         # Valid new email sets pending_email without modifying primary email
-        await user_service.update(user, UserUpdate(email='new_valid@example.com'))
+        await user_service.update(user, UserUpdateRequest(email='new_valid@example.com'))
         updated = await db.get(User, user.id)
         assert updated and updated.email == 'current@example.com'
         assert updated.pending_email == 'new_valid@example.com'
@@ -134,14 +143,14 @@ class TestUserService:
         )
 
         # Setting email back to current email clears pending_email
-        await user_service.update(user, UserUpdate(email='current@example.com'))
+        await user_service.update(user, UserUpdateRequest(email='current@example.com'))
         reverted = await db.get(User, user.id)
         assert reverted and reverted.pending_email is None
 
         # Set pending email again and test cancel_pending_email
-        await user_service.update(user, UserUpdate(email='another_valid@example.com'))
+        await user_service.update(user, UserUpdateRequest(email='another_valid@example.com'))
         await TokenFactory.create(user=user, type_id=TokenType.VERIFICATION)
-        await user_service.update(user, UserUpdate(cancel_pending_email=True))
+        await user_service.update(user, UserUpdateRequest(cancel_pending_email=True))
         cancelled = await db.get(User, user.id)
         assert cancelled and cancelled.pending_email is None
         remaining = await db.execute(
@@ -151,22 +160,15 @@ class TestUserService:
         )
         assert remaining.scalar_one() == 0
 
-    async def test_resend_email_verification(self, db: AsyncSession, user_service: UserService) -> None:
+    async def test_resend_email_verification(self, user_service: UserService) -> None:
         auth_service = MagicMock(spec=AuthService)
-        auth_service.resend_verification_email = AsyncMock()
+        auth_service.resend_pending_email_verification = AsyncMock()
         user_service._auth_service = auth_service
 
-        user = await UserFactory.create(email='user@example.com', pending_email=None)
-
-        with pytest.raises(InvalidInput, match='No pending email verification') as exc:
-            await user_service.resend_email_verification(user)
-        assert exc.value.error_key == ErrorKey.AUTH_NO_PENDING_EMAIL.value
-
-        user.pending_email = 'pending@example.com'
-        await db.commit()
+        user = await UserFactory.create(email='user@example.com', pending_email='pending@example.com')
 
         await user_service.resend_email_verification(user)
-        auth_service.resend_verification_email.assert_awaited_once_with('pending@example.com')
+        auth_service.resend_pending_email_verification.assert_awaited_once_with(user)
 
     async def test_delete(self, db: AsyncSession, user_service: UserService, mock_event_service: Mock) -> None:
         token = await TokenFactory.create(user=await UserFactory.create())

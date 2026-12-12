@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel as BaseSchema
 
@@ -8,8 +8,8 @@ from app.account.exceptions import InvalidInput
 from app.account.models.user import User
 from app.account.repositories.token import TokenRepository
 from app.account.repositories.user import UserRepository
-from app.account.schemas.user import UserUpdate
-from app.account.security import verify_hash
+from app.account.schemas.user import UserUpdate, UserUpdateRequest
+from app.account.security import hash_password, verify_password
 from app.core.api import ErrorKey
 from app.core.db import DatabaseException, ListParams, PaginatedResult
 from app.core.services.events import EventsServiceInterface
@@ -39,15 +39,18 @@ class UserService:
     async def get(self, user_id: int) -> User | None:
         return await self._user_repo.get(model_id=user_id)
 
-    async def update(self, user: User, user_data: UserUpdate) -> User:
+    async def update(self, user: User, user_data: UserUpdateRequest) -> User:
         send_verification_email = False
         target_pending_email: str | None = None
+        update_fields: dict[str, Any] = {}
+        email_updated = False
 
         if user_data.cancel_pending_email:
-            user_data.pending_email = None
+            update_fields['pending_email'] = None
             await self._token_repo.delete_by_user_id(user.id, token_type=TokenType.VERIFICATION)
 
         if user_data.email:
+            email_updated = True
             if user_data.email != user.email:
                 existing_by_email = await self._user_repo.get_by_email(user_data.email)
                 if existing_by_email and existing_by_email.id != user.id:
@@ -58,34 +61,35 @@ class UserService:
                     raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
                 target_pending_email = user_data.email
-                user_data.pending_email = user_data.email
-                user_data.email = None
+                update_fields['pending_email'] = user_data.email
                 send_verification_email = True
             else:
-                user_data.pending_email = None
-                user_data.email = None
+                update_fields['pending_email'] = None
                 await self._token_repo.delete_by_user_id(user.id, token_type=TokenType.VERIFICATION)
 
-        if user_data.username and user_data.username != user.username:
-            existing_by_username = await self._user_repo.get_by_username(user_data.username)
-            if existing_by_username and existing_by_username.id != user.id:
-                raise InvalidInput('Username is already in use', error_key=ErrorKey.AUTH_USERNAME_IN_USE)
+        if user_data.username:
+            if user_data.username != user.username:
+                existing_by_username = await self._user_repo.get_by_username(user_data.username)
+                if existing_by_username and existing_by_username.id != user.id:
+                    raise InvalidInput('Username is already in use', error_key=ErrorKey.AUTH_USERNAME_IN_USE)
+            update_fields['username'] = user_data.username
 
         if user_data.password:
-            if (
-                not user_data.current_password
-                or not user.password_hash
-                or not verify_hash(
-                    data=user_data.current_password,
-                    hashed_data=user.password_hash,
-                )
+            if not user_data.current_password or not await verify_password(
+                password=user_data.current_password,
+                hashed_password=user.password_hash,
             ):
                 raise InvalidInput('Current password is incorrect', error_key=ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD)
 
+            update_fields['password_hash'] = await hash_password(user_data.password)
+            await self._token_repo.delete_by_user_id(user.id, token_type=TokenType.REFRESH)
+
         try:
-            result = self._user_repo.update(model=user, data=user_data)
+            result = self._user_repo.update(model=user, data=UserUpdate(**update_fields))
             await self._user_repo.commit()
         except DatabaseException:
+            if user_data.username and not email_updated:
+                raise InvalidInput('Username is already in use', error_key=ErrorKey.AUTH_USERNAME_IN_USE)
             raise InvalidInput('Email is already in use', error_key=ErrorKey.AUTH_EMAIL_IN_USE)
 
         if send_verification_email and target_pending_email and self._auth_service:
@@ -94,11 +98,8 @@ class UserService:
         return result
 
     async def resend_email_verification(self, user: User) -> None:
-        if not user.pending_email:
-            raise InvalidInput('No pending email verification', error_key=ErrorKey.AUTH_NO_PENDING_EMAIL)
-
         if self._auth_service:
-            await self._auth_service.resend_verification_email(user.pending_email)
+            await self._auth_service.resend_pending_email_verification(user)
 
     async def delete(self, user_id: int | None = None, user: User | None = None) -> None:
         user_id = user.id if user else user_id

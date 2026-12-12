@@ -90,7 +90,6 @@ For local `uv` dependency installation, Alembic migrations, linters, and tests, 
 app/
 ├── main.py                      # FastAPI app, lifespan, middlewares, exception handlers, /api/v1 router
 ├── backend_pre_start.py         # DB readiness check before app startup
-├── initial_data.py              # Initial seed data
 ├── core/                        # Shared infrastructure & cross-cutting capabilities
 │   ├── api/                     # Response envelopes, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
@@ -120,7 +119,7 @@ app/
     ├── exceptions.py            # Module exceptions
     ├── gateway.py               # Public sync entry point for other modules
     ├── routers.py               # Module router aggregation
-    └── security.py              # Password hashing & JWT helpers
+    └── security.py              # Password hashing, HMAC token helpers & JWT helpers
 ```
 
 - **Inside each module:** requests follow a layered flow (`routes -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries.
@@ -675,18 +674,19 @@ await logger.a_info('Something happened')
 
 **Key Notes:**
 
-- Login endpoint:
+- Login & logout endpoints:
   - **POST** `/api/v1/account/auth/login`
+  - **POST** `/api/v1/account/auth/logout`
 - Registration & email verification endpoints:
   - **POST** `/api/v1/account/auth/register`
-  - **GET** `/api/v1/account/auth/verify-email`
+  - **POST** `/api/v1/account/auth/verify-email`
   - **POST** `/api/v1/account/auth/resend-verification-email`
 - Token refresh endpoint:
   - **POST** `/api/v1/account/auth/refresh-token`
 - Password recovery endpoints:
   - **POST** `/api/v1/account/auth/restore-password`
   - **POST** `/api/v1/account/auth/reset-password`
-- Users CRUD endpoints:
+- Users CRUD endpoints (returns `PublicUserResponse` with `id`, `username`, `status_id` — no email PII):
   - **GET** `/api/v1/account/users?sort=id:desc,username:asc&page=1&per_page=3&id=1&id=2`
   - **GET** `/api/v1/account/users/2`
 - Profile CRUD & verification endpoints:
@@ -700,9 +700,10 @@ await logger.a_info('Something happened')
 
 The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
 
-- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED` and confirm their address via `GET /api/v1/account/auth/verify-email`, which redirects to `FRONTEND_VERIFY_EMAIL_SUCCESS_URL` or `FRONTEND_VERIFY_EMAIL_FAILURE_URL`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`.
-- **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification.
-- **Unified DB-backed tokens:** `account_tokens` stores hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified against the full token hash).
+- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_VERIFY_EMAIL_URL?token=...`, which the frontend confirms via `POST /api/v1/account/auth/verify-email` (preventing email scanners from consuming one-time tokens via link prefetch). Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `200 OK` responses to prevent account enumeration.
+- **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification. Both password changes and password resets revoke all active refresh tokens for the user.
+- **Unified DB-backed tokens:** `account_tokens` stores HMAC-SHA256 hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified in constant time against the full token hash), supporting multiple concurrent refresh-token sessions per user (`POST /api/v1/account/auth/logout` revokes the targeted session).
+- **Soft-delete uniqueness:** active `email` and `username` uniqueness uses PostgreSQL partial unique indexes (`WHERE deleted_at IS NULL`) so soft-deleted users' emails and usernames can be reused.
 
 ## Development Environment and Tooling
 

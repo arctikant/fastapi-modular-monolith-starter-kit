@@ -13,10 +13,11 @@ from sqlalchemy.sql.functions import count
 from app.account.config import account_config
 from app.account.enums import UserStatus
 from app.account.models.user import User
-from app.account.security import verify_hash
+from app.account.security import verify_password
 from app.core.api import ErrorKey, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
+from tests.utils import login_user
 
 
 class TestAuthRouter:
@@ -28,7 +29,7 @@ class TestAuthRouter:
 
     # Tests
 
-    async def test_user_can_verify_email(self, client: AsyncClient, db: AsyncSession) -> None:
+    async def test_user_can_verify_email(self, client: AsyncClient) -> None:
         email = 'verify_me@test.com'
         password = 'password123'
 
@@ -51,7 +52,7 @@ class TestAuthRouter:
             assert response.status_code == http_status.HTTP_200_OK
             assert response.json()['data']['status_id'] == UserStatus.NOT_VERIFIED.value
 
-            # 2. Try to login before verification (should fail)
+            # 2. Try to login before verification (should fail with 401)
             login_response = await client.post(
                 f'{app_config.API_V1_STR}/account/auth/login',
                 data={
@@ -59,28 +60,29 @@ class TestAuthRouter:
                     'password': password,
                 },
             )
-            assert login_response.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert login_response.status_code == http_status.HTTP_401_UNAUTHORIZED
 
             # 3. Extract full 48-char token from queued verification email
             template_arg = mock_queue.call_args.kwargs['template']
+            assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
             token = template_arg.link.split('token=')[1]
             assert len(token) == 48
 
-            # 4. Invalid token redirects to failure URL
-            bad_verify_response = await client.get(
+            # 4. Invalid token fails with 400
+            bad_verify_response = await client.post(
                 f'{app_config.API_V1_STR}/account/auth/verify-email',
-                params={'token': 'wrong_token'},
+                json={'token': 'wrong_token'},
             )
-            assert bad_verify_response.status_code == http_status.HTTP_307_TEMPORARY_REDIRECT
-            assert bad_verify_response.headers['location'] == app_config.FRONTEND_VERIFY_EMAIL_FAILURE_URL
+            assert bad_verify_response.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert bad_verify_response.json()['error_key'] == ErrorKey.AUTH_INVALID_VERIFICATION_TOKEN.value
 
-            # 5. Valid token redirects to success URL
-            verify_response = await client.get(
+            # 5. Valid token verifies email
+            verify_response = await client.post(
                 f'{app_config.API_V1_STR}/account/auth/verify-email',
-                params={'token': token},
+                json={'token': token},
             )
-            assert verify_response.status_code == http_status.HTTP_307_TEMPORARY_REDIRECT
-            assert verify_response.headers['location'] == app_config.FRONTEND_VERIFY_EMAIL_SUCCESS_URL
+            assert verify_response.status_code == http_status.HTTP_200_OK
+            assert verify_response.json()['code'] == ResponseStatus.SUCCESS.value
 
             # 6. Login succeeds after verification
             login_response_success = await client.post(
@@ -91,24 +93,6 @@ class TestAuthRouter:
                 },
             )
             assert login_response_success.status_code == http_status.HTTP_200_OK
-
-            # 7. Trailing slash /verify-email/ also works
-            second_response = await client.post(
-                f'{app_config.API_V1_STR}/account/auth/register',
-                json={
-                    'username': 'verify_slash',
-                    'email': 'verify_slash@test.com',
-                    'password': password,
-                },
-            )
-            assert second_response.status_code == http_status.HTTP_200_OK
-            second_token = mock_queue.call_args.kwargs['template'].link.split('token=')[1]
-            verify_slash_response = await client.get(
-                f'{app_config.API_V1_STR}/account/auth/verify-email/',
-                params={'token': second_token},
-            )
-            assert verify_slash_response.status_code == http_status.HTTP_307_TEMPORARY_REDIRECT
-            assert verify_slash_response.headers['location'] == app_config.FRONTEND_VERIFY_EMAIL_SUCCESS_URL
 
     async def test_user_can_resend_verification_email(self, client: AsyncClient) -> None:
         email = 'resend_me@test.com'
@@ -131,16 +115,22 @@ class TestAuthRouter:
             assert register_response.status_code == http_status.HTTP_200_OK
             assert mock_queue.call_count == 1
 
-            # Immediate resend is rate limited
+            # Immediate resend returns generic 200 without sending email (anti-enumeration)
             limited_response = await client.post(
                 f'{app_config.API_V1_STR}/account/auth/resend-verification-email',
                 json={'email': email},
             )
-            assert limited_response.status_code == http_status.HTTP_400_BAD_REQUEST
-            limited_body = limited_response.json()
-            assert limited_body['code'] == ResponseStatus.INVALID_INPUT.value
-            assert limited_body['error_key'] == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
-            assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
+            assert limited_response.status_code == http_status.HTTP_200_OK
+            assert limited_response.json()['code'] == ResponseStatus.SUCCESS.value
+            assert mock_queue.call_count == 1
+
+            # Unknown email returns generic 200 without sending email
+            unknown_response = await client.post(
+                f'{app_config.API_V1_STR}/account/auth/resend-verification-email',
+                json={'email': 'missing@test.com'},
+            )
+            assert unknown_response.status_code == http_status.HTTP_200_OK
+            assert mock_queue.call_count == 1
 
             # After rate limit window expires, resend succeeds
             with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES + 1)):
@@ -149,7 +139,9 @@ class TestAuthRouter:
                     json={'email': email},
                 )
             assert resend_response.status_code == http_status.HTTP_200_OK
-            assert resend_response.json()['message'] == 'Verification email successfully sent'
+            assert (
+                resend_response.json()['message'] == 'If an eligible account exists, a verification email has been sent'
+            )
             assert mock_queue.call_count == 2
 
     async def test_user_can_login(self, client: AsyncClient) -> None:
@@ -201,8 +193,8 @@ class TestAuthRouter:
         )
         body = response.json()
 
-        assert response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
         assert body['error_key'] == ErrorKey.AUTH_INVALID_CREDENTIALS.value
         assert response.headers.get('www-authenticate') == 'Bearer'
 
@@ -267,10 +259,35 @@ class TestAuthRouter:
         )
         body = response.json()
 
-        assert response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert body['code'] == ResponseStatus.INVALID_INPUT.value
+        assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
         assert body['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
         assert response.headers.get('www-authenticate') == 'Bearer'
+
+    async def test_user_can_logout_without_revoking_other_sessions(self, client: AsyncClient) -> None:
+        user = await UserFactory.create()
+        session1 = await login_user(client=client, user=user)
+        session2 = await login_user(client=client, user=user)
+
+        logout_response = await client.post(
+            f'{app_config.API_V1_STR}/account/auth/logout',
+            json={'refresh_token': session1['refresh_token']['token']},
+        )
+        assert logout_response.status_code == http_status.HTTP_200_OK
+        assert logout_response.json()['code'] == ResponseStatus.SUCCESS.value
+
+        revoked_refresh = await client.post(
+            f'{app_config.API_V1_STR}/account/auth/refresh-token',
+            json={'refresh_token': session1['refresh_token']['token']},
+        )
+        assert revoked_refresh.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert revoked_refresh.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+
+        active_refresh = await client.post(
+            f'{app_config.API_V1_STR}/account/auth/refresh-token',
+            json={'refresh_token': session2['refresh_token']['token']},
+        )
+        assert active_refresh.status_code == http_status.HTTP_200_OK
 
     async def test_user_can_register(self, client: AsyncClient, db: AsyncSession) -> None:
         with (
@@ -314,6 +331,36 @@ class TestAuthRouter:
         result = await db.execute(select(count()).select_from(User).where(User.email == 'username@test.com'))
         assert result.scalar_one() == 1
 
+    async def test_user_can_reregister_after_soft_delete(self, client: AsyncClient, db: AsyncSession) -> None:
+        user = await UserFactory.create(email='reregister@test.com', username='reregister_user')
+        tokens = await login_user(client=client, user=user)
+
+        delete_response = await client.delete(
+            f'{app_config.API_V1_STR}/account/profile',
+            headers={'Authorization': f'Bearer {tokens["access_token"]}'},
+        )
+        assert delete_response.status_code == http_status.HTTP_200_OK
+
+        with (
+            patch('app.account.config.account_config.USER_REGISTRATION_ALLOWED', True),
+            patch(
+                'app.core.services.mail.providers.aiosmtplib.service.AioSmtpLibMailService.queue',
+                new_callable=AsyncMock,
+            ),
+        ):
+            reregister_response = await client.post(
+                f'{app_config.API_V1_STR}/account/auth/register',
+                json={
+                    'username': 'reregister_user',
+                    'email': 'reregister@test.com',
+                    'password': 'password123',
+                },
+            )
+        assert reregister_response.status_code == http_status.HTTP_200_OK
+
+        total_rows = await db.scalar(select(count()).select_from(User).where(User.email == 'reregister@test.com'))
+        assert total_rows == 2
+
     async def test_user_cant_register_when_disabled(self, client: AsyncClient) -> None:
         with patch('app.account.config.account_config.USER_REGISTRATION_ALLOWED', False):
             response = await client.post(
@@ -346,6 +393,7 @@ class TestAuthRouter:
 
     async def test_user_can_reset_password(self, client: AsyncClient, db: AsyncSession) -> None:
         user = await UserFactory.create()
+        tokens = await login_user(client=client, user=user)
 
         with patch(
             'app.core.services.mail.providers.aiosmtplib.service.AioSmtpLibMailService.queue',
@@ -381,20 +429,46 @@ class TestAuthRouter:
         await db.refresh(user)
 
         assert user
-        assert verify_hash(data=new_password, hashed_data=user.password_hash)
+        assert await verify_password(password=new_password, hashed_password=user.password_hash)
 
-    async def test_user_cant_restore_password_for_non_existent_account(self, client: AsyncClient) -> None:
+        # Existing refresh token is revoked after password reset
+        refresh_response = await client.post(
+            f'{app_config.API_V1_STR}/account/auth/refresh-token',
+            json={'refresh_token': tokens['refresh_token']['token']},
+        )
+        assert refresh_response.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert refresh_response.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+
+    async def test_user_cant_reset_password_with_short_password(self, client: AsyncClient) -> None:
         response = await client.post(
-            f'{app_config.API_V1_STR}/account/auth/restore-password',
+            f'{app_config.API_V1_STR}/account/auth/reset-password',
             json={
-                'email': 'non-existing@example.com',
+                'token': 'some_token',
+                'password': '1111111',
             },
         )
         body = response.json()
 
-        assert response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert body['code'] == ResponseStatus.INVALID_INPUT.value
-        assert body['error_key'] == ErrorKey.AUTH_PASSWORD_RESTORE_UNAVAILABLE.value
+        assert response.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert body['code'] == ResponseStatus.VALIDATION_ERROR.value
+
+    async def test_restore_password_returns_generic_200_for_non_existent_account(self, client: AsyncClient) -> None:
+        with patch(
+            'app.core.services.mail.providers.aiosmtplib.service.AioSmtpLibMailService.queue',
+            new_callable=AsyncMock,
+        ) as mock_queue:
+            response = await client.post(
+                f'{app_config.API_V1_STR}/account/auth/restore-password',
+                json={
+                    'email': 'non-existing@example.com',
+                },
+            )
+        body = response.json()
+
+        assert response.status_code == http_status.HTTP_200_OK
+        assert body['code'] == ResponseStatus.SUCCESS.value
+        assert body['message'] == 'If an eligible account exists, a password recovery email has been sent'
+        mock_queue.assert_not_called()
 
     async def test_user_cant_reset_password_with_wrong_token(self, client: AsyncClient) -> None:
         response = await client.post(

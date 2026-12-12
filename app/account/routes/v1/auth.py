@@ -1,21 +1,18 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.account.dependencies.services import AuthServiceDep
-from app.account.exceptions import InvalidInput
-from app.account.schemas.token import RefreshTokenRequest, TokenGroupResponse
+from app.account.schemas.token import LogoutRequest, RefreshTokenRequest, TokenGroupResponse
 from app.account.schemas.user import (
     PasswordResetRequest,
     PasswordRestoreRequest,
-    UserCreate,
     UserCreateRequest,
     UserResponse,
+    VerifyEmailRequest,
 )
 from app.core.api import ConfigurableRateLimiter, Response
-from app.core.configs import app_config
 
 router = APIRouter(dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
 
@@ -36,36 +33,39 @@ async def refresh_token(request: RefreshTokenRequest, auth_service: AuthServiceD
     return Response(data=TokenGroupResponse(**token_group.model_dump(exclude_unset=True), token_type='bearer'))
 
 
+@router.post('/logout')
+async def logout(request: LogoutRequest, auth_service: AuthServiceDep) -> Response:
+    await auth_service.logout(token=request.refresh_token)
+
+    return Response(message='Successfully logged out')
+
+
 @router.post('/register')
 async def register(request: UserCreateRequest, auth_service: AuthServiceDep) -> Response[UserResponse]:
-    user = await auth_service.register(UserCreate(**request.model_dump(exclude_none=True, exclude_unset=True)))
+    user = await auth_service.register(request)
 
     return Response(data=user)
 
 
-@router.get('/verify-email')
-@router.get('/verify-email/')
-async def verify_email(token: str, auth_service: AuthServiceDep) -> RedirectResponse:
-    try:
-        await auth_service.verify_email(token=token)
-    except InvalidInput:
-        return RedirectResponse(url=app_config.FRONTEND_VERIFY_EMAIL_FAILURE_URL)
+@router.post('/verify-email')
+async def verify_email(request: VerifyEmailRequest, auth_service: AuthServiceDep) -> Response:
+    await auth_service.verify_email(token=request.token)
 
-    return RedirectResponse(url=app_config.FRONTEND_VERIFY_EMAIL_SUCCESS_URL)
+    return Response(message='Email successfully verified')
 
 
 @router.post('/resend-verification-email')
 async def resend_verification_email(request: PasswordRestoreRequest, auth_service: AuthServiceDep) -> Response:
     await auth_service.resend_verification_email(email=request.email)
 
-    return Response(message='Verification email successfully sent')
+    return Response(message='If an eligible account exists, a verification email has been sent')
 
 
 @router.post('/restore-password')
 async def restore_password(request: PasswordRestoreRequest, auth_service: AuthServiceDep) -> Response:
     await auth_service.restore_password(request.email)
 
-    return Response(message='Password recovery email successfully sent')
+    return Response(message='If an eligible account exists, a password recovery email has been sent')
 
 
 @router.post('/reset-password')

@@ -52,7 +52,7 @@ class CurrentUserGetter:
     ) -> User | BaseModel:
         try:
             user = await auth_service.get_user_by_access_token(token)
-        except InvalidInput:
+        except (InvalidInput, NotAuthorizedException):
             raise NotAuthorizedException('Invalid credentials', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
 
         return self._schema(**user.to_dict()) if self._schema else user

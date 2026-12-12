@@ -40,13 +40,13 @@ app/<module>/
 - **Repositories (`repositories/`):**
   - Subclass `BaseRepository[Model, CreateSchema, UpdateSchema]`. Define `search_fields: tuple[str, ...] = (...)` to enable `search` in `get_paginated_list`.
   - Use `Model.select_not_deleted()` instead of `select(Model)` in custom queries on `SoftDeleteMixin` models.
-  - Keep repositories free of business decisions and avoid calling `commit()` inside them; let services control transactions across repositories.
+  - Keep repositories free of password hashing, authentication checks, and business decisions, and avoid calling `commit()` inside them; let services control transactions across repositories (and offload CPU-bound password hashing in services via async `hash_password`/`verify_password`).
 - **Services (`services/`):**
   - Constructor-inject repositories and core interfaces (`EventsServiceInterface`, `MailServiceInterface`, `QueueServiceInterface`, etc.) — see `app/account/services/user.py`.
   - Never accept raw HTTP `Request` objects or raise raw `HTTPException`; raise `GeneralException` subclasses with `ErrorKey`.
   - Stage writes via synchronous `repo.create(...)` / `repo.update(...)` / `repo.save(...)`, finish with `await repo.commit()`, then dispatch domain events via `self._events.dispatch(...)`.
 - **Policies (`policies/`):**
-  - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.account.exceptions`).
+  - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (`ActiveUserDep` inside `app/account/`, plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.account.exceptions`).
   - Attach to routes with `dependencies=[Depends(can_...)]` or await directly inside service methods.
 - **Dependencies (`dependencies/`):**
   - `dependencies/repositories.py`: define `get_<entity>_repository(db: DBSessionDep)` and `<Entity>RepoDep = Annotated[..., Depends(...)]`.

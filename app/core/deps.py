@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import get_session
+from app.core.db.session import get_session
 from app.core.services.cache import (
     CacheServiceInterface,
     get_cache_service,

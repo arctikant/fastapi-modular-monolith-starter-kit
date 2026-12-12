@@ -1,5 +1,7 @@
-import binascii
-import os
+import asyncio
+import hashlib
+import hmac
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -11,12 +13,26 @@ from app.account.schemas.token import AccessToken
 pwd_context = CryptContext(schemes=['argon2', 'bcrypt'], deprecated='auto')
 
 
-def generate_hash(data: str | None) -> str:
-    return pwd_context.hash(data)
+async def hash_password(password: str) -> str:
+    return await asyncio.to_thread(pwd_context.hash, password)
 
 
-def verify_hash(data: str, hashed_data: str | None) -> bool:
-    return pwd_context.verify(data, hashed_data)
+async def verify_password(password: str, hashed_password: str | None) -> bool:
+    if not hashed_password:
+        return False
+    return await asyncio.to_thread(pwd_context.verify, password, hashed_password)
+
+
+def hash_token(token: str) -> str:
+    return hmac.new(
+        account_config.JWT_SECRET_KEY.encode('utf-8'),
+        token.encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def verify_token_hash(token: str, hashed_token: str) -> bool:
+    return hmac.compare_digest(hash_token(token), hashed_token)
 
 
 def generate_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -47,4 +63,4 @@ def decode_access_token(token: str) -> AccessToken:
 
 
 def generate_token(length: int = 24) -> str:
-    return binascii.hexlify(os.urandom(length)).decode('utf-8')
+    return secrets.token_hex(length)

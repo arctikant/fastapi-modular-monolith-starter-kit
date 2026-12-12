@@ -2,10 +2,9 @@ import asyncio
 import logging
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import after_log, before_log, retry, stop_after_attempt, wait_fixed
 
-from app.core.db import get_session
+from app.core.db.session import async_session, engine
 from app.core.deps import logger
 
 max_tries = 60 * 1  # 1 minutes
@@ -18,10 +17,11 @@ wait_seconds = 5
     before=before_log(logger, logging.INFO),
     after=after_log(logger, logging.INFO),
 )
-async def init(db: AsyncSession) -> None:
+async def init() -> None:
     try:
         # Check if DB is awake
-        await db.execute(select(1))
+        async with async_session() as db:
+            await db.execute(select(1))
     except Exception as exc:
         await logger.a_exception('database_init_error')
         raise exc
@@ -29,9 +29,10 @@ async def init(db: AsyncSession) -> None:
 
 async def main() -> None:
     await logger.a_info('app_initialization_started')
-    async for db in get_session():
-        await init(db)
-        break
+    try:
+        await init()
+    finally:
+        await engine.dispose()
     await logger.a_info('app_initialization_finished')
 
 

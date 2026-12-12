@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from app.account.dependencies.services import ActiveUserDep, UserServiceDep
-from app.account.schemas.user import UserResponse, UserUpdate, UserUpdateRequest
+from app.account.schemas.user import UserResponse, UserUpdateRequest
 from app.core.api import ConfigurableRateLimiter, Response
 
 router = APIRouter(dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
@@ -16,9 +16,7 @@ async def get(user: ActiveUserDep) -> Response[UserResponse]:
 async def update(
     request: UserUpdateRequest, user: ActiveUserDep, user_service: UserServiceDep
 ) -> Response[UserResponse]:
-    updated_user = await user_service.update(
-        user=user, user_data=UserUpdate(**request.model_dump(exclude_none=True, exclude_unset=True))
-    )
+    updated_user = await user_service.update(user=user, user_data=request)
 
     return Response(data=updated_user)
 

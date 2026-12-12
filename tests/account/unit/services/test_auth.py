@@ -6,6 +6,7 @@ from faker import Faker
 from freezegun import freeze_time
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.functions import count
 
 from app.account import security
 from app.account.config import account_config
@@ -17,9 +18,9 @@ from app.account.exceptions import ActionNotAllowed, InvalidInput
 from app.account.models.token import Token
 from app.account.models.user import User, UserStatus
 from app.account.schemas.token import TokenBase, TokenGroup
-from app.account.schemas.user import UserCreate
+from app.account.schemas.user import UserCreateRequest
 from app.account.services.auth import AuthService
-from app.core.api import ErrorKey
+from app.core.api import ErrorKey, NotAuthorizedException
 from app.core.configs import app_config
 from app.core.services.mail import EmailData
 from tests.factories.user import UserFactory
@@ -57,42 +58,61 @@ class TestAuthService:
         token = await auth_service.get_access_token(user.email, UserFactory.get_password())
         self._check_token_group(token=token, user=user)
 
-        # Check negative cases
-        with pytest.raises(InvalidInput, match='Invalid email or password') as exc:
+        # Second login preserves existing device session (multi-device refresh tokens)
+        second_token = await auth_service.get_access_token(user.email, UserFactory.get_password())
+        self._check_token_group(token=second_token, user=user)
+        assert second_token.refresh_token.token != token.refresh_token.token
+
+        refresh_count = await db.scalar(
+            select(count()).select_from(Token).where(Token.user_id == user.id, Token.type_id == TokenType.REFRESH.value)
+        )
+        assert refresh_count == 2
+
+        # Check negative cases (all return 401 NotAuthorizedException)
+        with pytest.raises(NotAuthorizedException, match='Invalid email or password') as exc:
             await auth_service.get_access_token(user.email, '1111111111')
+        assert exc.value.error_key == ErrorKey.AUTH_INVALID_CREDENTIALS.value
+
+        with pytest.raises(NotAuthorizedException, match='Invalid email or password') as exc:
+            await auth_service.get_access_token('missing@example.com', UserFactory.get_password())
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_CREDENTIALS.value
 
         await db.execute(update(User).where(User.id == user.id).values(status_id=UserStatus.NOT_VERIFIED.value))
         await db.commit()
 
-        with pytest.raises(InvalidInput, match='Invalid email or password') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid email or password') as exc:
             await auth_service.get_access_token(user.email, UserFactory.get_password())
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_CREDENTIALS.value
 
         await db.execute(update(User).where(User.id == user.id).values(status_id=UserStatus.INACTIVE.value))
         await db.commit()
 
-        with pytest.raises(InvalidInput, match='Invalid email or password') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid email or password') as exc:
             await auth_service.get_access_token(user.email, UserFactory.get_password())
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_CREDENTIALS.value
 
     async def test_refresh_token(self, auth_service: AuthService, db: AsyncSession) -> None:
         user = await UserFactory.create()
-        initial = await auth_service.get_access_token(user.email, UserFactory.get_password())
-        refreshed = await auth_service.refresh_token(initial.refresh_token.token)
+        session1 = await auth_service.get_access_token(user.email, UserFactory.get_password())
+        session2 = await auth_service.get_access_token(user.email, UserFactory.get_password())
+        refreshed = await auth_service.refresh_token(session1.refresh_token.token)
 
         # Check that refreshed token is valid
         self._check_token_group(token=refreshed, user=user)
 
         # Check first refresh token is not active anymore
-        with pytest.raises(InvalidInput, match='Invalid refresh token') as exc:
-            await auth_service.refresh_token(initial.refresh_token.token)
+        with pytest.raises(NotAuthorizedException, match='Invalid refresh token') as exc:
+            await auth_service.refresh_token(session1.refresh_token.token)
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+
+        # Second device session remains valid
+        refreshed2 = await auth_service.refresh_token(session2.refresh_token.token)
+        self._check_token_group(token=refreshed2, user=user)
 
         # Check that refresh token can expire
         exp = datetime.now(UTC) + timedelta(days=account_config.REFRESH_TOKEN_EXPIRE_DAYS) + timedelta(minutes=1)
         with freeze_time(exp):
-            with pytest.raises(InvalidInput, match='Invalid refresh token') as exc:
+            with pytest.raises(NotAuthorizedException, match='Invalid refresh token') as exc:
                 await auth_service.refresh_token(refreshed.refresh_token.token)
             assert exc.value.error_key == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
 
@@ -100,9 +120,34 @@ class TestAuthService:
         await db.commit()
 
         # Check that inactive user can't refresh token
-        with pytest.raises(InvalidInput, match='Invalid refresh token') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid refresh token') as exc:
             await auth_service.refresh_token(refreshed.refresh_token.token)
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+
+    async def test_logout(self, auth_service: AuthService, db: AsyncSession) -> None:
+        user = await UserFactory.create()
+        session1 = await auth_service.get_access_token(user.email, UserFactory.get_password())
+        session2 = await auth_service.get_access_token(user.email, UserFactory.get_password())
+
+        # Wrong token sharing prefix does not delete session1
+        await auth_service.logout(session1.refresh_token.token[:24] + '0' * 24)
+        remaining = await db.scalar(
+            select(count()).select_from(Token).where(Token.user_id == user.id, Token.type_id == TokenType.REFRESH.value)
+        )
+        assert remaining == 2
+
+        # Logging out session1 deletes only session1
+        await auth_service.logout(session1.refresh_token.token)
+        with pytest.raises(NotAuthorizedException) as exc:
+            await auth_service.refresh_token(session1.refresh_token.token)
+        assert exc.value.error_key == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+
+        # Session2 remains valid
+        refreshed2 = await auth_service.refresh_token(session2.refresh_token.token)
+        self._check_token_group(token=refreshed2, user=user)
+
+        # Unknown token logout is an idempotent no-op
+        await auth_service.logout('non_existent_refresh_token')
 
     async def test_register(
         self,
@@ -112,7 +157,7 @@ class TestAuthService:
         mock_mail_service: AsyncMock,
         mock_event_service: Mock,
     ) -> None:
-        user_data = UserCreate(
+        user_data = UserCreateRequest(
             username=faker.name(),
             email=faker.email(),
             password=faker.password(),
@@ -130,7 +175,7 @@ class TestAuthService:
         assert isinstance(email_data_arg, EmailData)
         assert email_data_arg.subject == 'Successful registration'
         assert email_data_arg.recipient == user_data.email
-        assert f'{app_config.API_V1_STR}/account/auth/verify-email?token=' in template_arg.link
+        assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
 
         # Check event dispatching
         mock_event_service.dispatch.assert_called_once()
@@ -146,6 +191,7 @@ class TestAuthService:
         assert registered
         assert registered.username == user_data.username
         assert registered.status_id == UserStatus.NOT_VERIFIED.value
+        assert await security.verify_password(user_data.password, registered.password_hash)
 
         # Check negative cases
         with patch('app.account.config.account_config.USER_REGISTRATION_ALLOWED', False):
@@ -167,7 +213,7 @@ class TestAuthService:
         faker: Faker,
         mock_mail_service: AsyncMock,
     ) -> None:
-        user_data = UserCreate(
+        user_data = UserCreateRequest(
             username=faker.user_name(),
             email=faker.email(),
             password=faker.password(),
@@ -216,7 +262,7 @@ class TestAuthService:
         mock_mail_service.queue.assert_called_once()
         template_arg = mock_mail_service.queue.call_args.kwargs['template']
         assert isinstance(template_arg, EmailChange)
-        assert f'{app_config.API_V1_STR}/account/auth/verify-email?token=' in template_arg.link
+        assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
         token_str = template_arg.link.split('token=')[1]
 
         await auth_service.verify_email(token_str)
@@ -225,27 +271,27 @@ class TestAuthService:
         assert user.email == 'new@example.com'
         assert user.pending_email is None
 
-    async def test_resend_verification_email(
+    async def test_resend_verification_email_anti_enumeration(
         self, auth_service: AuthService, db: AsyncSession, mock_mail_service: AsyncMock
     ) -> None:
-        with pytest.raises(InvalidInput, match='User not found') as exc:
-            await auth_service.resend_verification_email('missing@example.com')
-        assert exc.value.error_key == ErrorKey.AUTH_USER_NOT_FOUND.value
+        # Missing, active, and inactive users return silently without queuing emails
+        await auth_service.resend_verification_email('missing@example.com')
 
         active_user = await UserFactory.create(status_id=UserStatus.ACTIVE.value)
-        with pytest.raises(InvalidInput, match='User already verified') as exc:
-            await auth_service.resend_verification_email(active_user.email)
-        assert exc.value.error_key == ErrorKey.AUTH_USER_ALREADY_VERIFIED.value
+        await auth_service.resend_verification_email(active_user.email)
+
+        inactive_user = await UserFactory.create(status_id=UserStatus.INACTIVE.value)
+        await auth_service.resend_verification_email(inactive_user.email)
+
+        assert mock_mail_service.queue.call_count == 0
 
         unverified = await UserFactory.create(status_id=UserStatus.NOT_VERIFIED.value)
         await auth_service.resend_verification_email(unverified.email)
         assert mock_mail_service.queue.call_count == 1
 
-        # Immediate resend hits rate limit
-        with pytest.raises(InvalidInput, match='Please wait') as exc:
-            await auth_service.resend_verification_email(unverified.email)
-        assert exc.value.error_key == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
-        assert exc.value.error_params == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
+        # Immediate resend hits cooldown silently without queuing
+        await auth_service.resend_verification_email(unverified.email)
+        assert mock_mail_service.queue.call_count == 1
 
         # After cooldown resend succeeds
         with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES + 1)):
@@ -263,10 +309,36 @@ class TestAuthService:
         assert email_data.recipient == 'pending@example.com'
         assert email_data.subject == 'Confirm email change'
 
+    async def test_resend_pending_email_verification(
+        self, auth_service: AuthService, db: AsyncSession, mock_mail_service: AsyncMock
+    ) -> None:
+        user = await UserFactory.create(email='current@example.com', pending_email=None)
+
+        with pytest.raises(InvalidInput, match='No pending email verification') as exc:
+            await auth_service.resend_pending_email_verification(user)
+        assert exc.value.error_key == ErrorKey.AUTH_NO_PENDING_EMAIL.value
+
+        user.pending_email = 'pending@example.com'
+        await db.commit()
+
+        await auth_service.resend_pending_email_verification(user)
+        assert mock_mail_service.queue.call_count == 1
+
+        # Immediate resend raises explicit rate limit error for authenticated user
+        with pytest.raises(InvalidInput, match='Please wait') as limit_exc:
+            await auth_service.resend_pending_email_verification(user)
+        assert limit_exc.value.error_key == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
+        assert limit_exc.value.error_params == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
+
+        with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES + 1)):
+            await auth_service.resend_pending_email_verification(user)
+        assert mock_mail_service.queue.call_count == 2
+
     async def test_reset_password(
         self, auth_service: AuthService, db: AsyncSession, mock_mail_service: AsyncMock
     ) -> None:
         user = await UserFactory.create()
+        session = await auth_service.get_access_token(user.email, UserFactory.get_password())
 
         # Check restore_password action
         await auth_service.restore_password(user.email)
@@ -291,21 +363,19 @@ class TestAuthService:
         db_token = result.unique().scalar_one()
         assert db_token.token == template_arg.token[:24]
 
-        # Check negative cases
+        # Anti-enumeration: missing, inactive, and deleted accounts return silently without queuing
+        await auth_service.restore_password('missing@example.com')
+
         await db.execute(update(User).where(User.id == user.id).values(status_id=UserStatus.INACTIVE.value))
         await db.commit()
-
-        with pytest.raises(InvalidInput, match="Can't restore account with this email") as exc:
-            await auth_service.restore_password(user.email)
-        assert exc.value.error_key == ErrorKey.AUTH_PASSWORD_RESTORE_UNAVAILABLE.value
+        await auth_service.restore_password(user.email)
 
         await db.execute(update(User).where(User.id == user.id).values(status_id=UserStatus.ACTIVE.value))
         await auth_service._user_repo.delete(user.id)
         await db.commit()
+        await auth_service.restore_password(user.email)
 
-        with pytest.raises(InvalidInput, match="Can't restore account with this email") as exc:
-            await auth_service.restore_password(user.email)
-        assert exc.value.error_key == ErrorKey.AUTH_PASSWORD_RESTORE_UNAVAILABLE.value
+        assert mock_mail_service.queue.call_count == 1
 
         # Test reset_password action
         await db.execute(update(User).where(User.id == user.id).values(deleted_at=None))
@@ -322,7 +392,16 @@ class TestAuthService:
         updated = user_result.scalars().first()
 
         assert updated
-        assert security.verify_hash(data='11111111', hashed_data=updated.password_hash)
+        assert await security.verify_password(password='11111111', hashed_password=updated.password_hash)
+
+        # Existing refresh tokens must be revoked on password reset
+        refresh_count = await db.scalar(
+            select(count()).select_from(Token).where(Token.user_id == user.id, Token.type_id == TokenType.REFRESH.value)
+        )
+        assert refresh_count == 0
+        with pytest.raises(NotAuthorizedException) as refresh_exc:
+            await auth_service.refresh_token(session.refresh_token.token)
+        assert refresh_exc.value.error_key == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
 
         # Check negative cases
         with pytest.raises(InvalidInput, match='Invalid password reset token') as exc:
@@ -359,13 +438,13 @@ class TestAuthService:
         assert retrieved.id == user.id
 
         # Check negative cases
-        with pytest.raises(InvalidInput, match='Invalid access token') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid access token') as exc:
             await auth_service.get_user_by_access_token('wrong_access_token')
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
         # Check that access token can expire
         with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES + 1)):
-            with pytest.raises(InvalidInput, match='Invalid access token') as exc:
+            with pytest.raises(NotAuthorizedException, match='Invalid access token') as exc:
                 await auth_service.get_user_by_access_token(token_group.access_token)
             assert exc.value.error_key == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
@@ -373,7 +452,7 @@ class TestAuthService:
         await db.execute(update(User).where(User.id == user.id).values(status_id=UserStatus.INACTIVE.value))
         await db.commit()
 
-        with pytest.raises(InvalidInput, match='Invalid access token') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid access token') as exc:
             await auth_service.get_user_by_access_token(token_group.access_token)
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
@@ -381,7 +460,7 @@ class TestAuthService:
         await auth_service._user_repo.delete(user.id)
         await auth_service._user_repo.commit()
 
-        with pytest.raises(InvalidInput, match='Invalid access token') as exc:
+        with pytest.raises(NotAuthorizedException, match='Invalid access token') as exc:
             await auth_service.get_user_by_access_token(token_group.access_token)
         assert exc.value.error_key == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
 
