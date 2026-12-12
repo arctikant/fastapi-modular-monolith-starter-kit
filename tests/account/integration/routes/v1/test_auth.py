@@ -11,10 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.functions import count
 
 from app.account.config import account_config
-from app.account.enums import UserStatus
+from app.account.enums import AccountErrorKey, UserStatus
 from app.account.models.user import User
 from app.account.security import verify_password
-from app.core.api import ErrorKey, ResponseStatus
+from app.core.api import ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -74,7 +74,7 @@ class TestAuthRouter:
                 json={'token': 'wrong_token'},
             )
             assert bad_verify_response.status_code == http_status.HTTP_400_BAD_REQUEST
-            assert bad_verify_response.json()['error_key'] == ErrorKey.AUTH_INVALID_VERIFICATION_TOKEN.value
+            assert bad_verify_response.json()['error_key'] == AccountErrorKey.INVALID_VERIFICATION_TOKEN.value
 
             # 5. Valid token verifies email
             verify_response = await client.post(
@@ -195,7 +195,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_CREDENTIALS.value
+        assert body['error_key'] == AccountErrorKey.INVALID_CREDENTIALS.value
         assert response.headers.get('www-authenticate') == 'Bearer'
 
     async def test_user_can_refresh_token(self, client: AsyncClient) -> None:
@@ -261,7 +261,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+        assert body['error_key'] == AccountErrorKey.INVALID_REFRESH_TOKEN.value
         assert response.headers.get('www-authenticate') == 'Bearer'
 
     async def test_user_can_logout_without_revoking_other_sessions(self, client: AsyncClient) -> None:
@@ -281,7 +281,7 @@ class TestAuthRouter:
             json={'refresh_token': session1['refresh_token']['token']},
         )
         assert revoked_refresh.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert revoked_refresh.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+        assert revoked_refresh.json()['error_key'] == AccountErrorKey.INVALID_REFRESH_TOKEN.value
 
         active_refresh = await client.post(
             f'{app_config.API_V1_STR}/account/auth/refresh-token',
@@ -375,7 +375,7 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_403_FORBIDDEN
         assert body['code'] == ResponseStatus.ACTION_NOT_ALLOWED.value
-        assert body['error_key'] == ErrorKey.AUTH_REGISTRATION_DISABLED.value
+        assert body['error_key'] == AccountErrorKey.REGISTRATION_DISABLED.value
 
     async def test_user_cant_register_with_short_password(self, client: AsyncClient) -> None:
         response = await client.post(
@@ -437,7 +437,7 @@ class TestAuthRouter:
             json={'refresh_token': tokens['refresh_token']['token']},
         )
         assert refresh_response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert refresh_response.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+        assert refresh_response.json()['error_key'] == AccountErrorKey.INVALID_REFRESH_TOKEN.value
 
     async def test_user_cant_reset_password_with_short_password(self, client: AsyncClient) -> None:
         response = await client.post(
@@ -482,4 +482,4 @@ class TestAuthRouter:
 
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
         assert body['code'] == ResponseStatus.INVALID_INPUT.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_RESET_TOKEN.value
+        assert body['error_key'] == AccountErrorKey.INVALID_RESET_TOKEN.value

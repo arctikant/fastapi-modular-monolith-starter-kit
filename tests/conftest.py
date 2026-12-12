@@ -10,9 +10,9 @@ from app.account.models.token import Token
 from app.account.models.user import User
 from app.core.configs import app_config
 from app.core.db.session import engine
-from app.core.files.models import StorageFile
-from app.core.jobs.models import Job
 from app.core.models import BaseModel
+from app.files.models import StorageFile
+from app.jobs.models import Job
 from app.main import app
 
 

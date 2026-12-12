@@ -12,7 +12,7 @@ class GeneralException(Exception):
         message: str,
         status_code: int,
         status: ResponseStatus = ResponseStatus.ERROR,
-        error_key: ErrorKey | str | None = None,
+        error_key: StrEnum | str | None = None,
         error_params: dict[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
@@ -30,7 +30,7 @@ class InvalidInput(GeneralException):
         self,
         message: str,
         status_code: int | None = None,
-        error_key: ErrorKey | str | None = None,
+        error_key: StrEnum | str | None = None,
         error_params: dict[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
@@ -49,7 +49,7 @@ class NotFoundException(GeneralException):
         self,
         message: str = 'The requested resource was not found.',
         status_code: int = http_status.HTTP_404_NOT_FOUND,
-        error_key: ErrorKey | str | None = ErrorKey.COMMON_NOT_FOUND,
+        error_key: StrEnum | str | None = ErrorKey.COMMON_NOT_FOUND,
         error_params: dict[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
@@ -68,7 +68,7 @@ class NotAuthorizedException(GeneralException):
         self,
         message: str = 'Not authorized',
         status_code: int = http_status.HTTP_401_UNAUTHORIZED,
-        error_key: ErrorKey | str | None = ErrorKey.COMMON_NOT_AUTHORIZED,
+        error_key: StrEnum | str | None = ErrorKey.COMMON_NOT_AUTHORIZED,
         error_params: dict[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
@@ -87,7 +87,7 @@ class RateLimitExceededException(GeneralException):
         self,
         message: str = 'Too many requests. Please try again later.',
         status_code: int = http_status.HTTP_429_TOO_MANY_REQUESTS,
-        error_key: ErrorKey | str | None = ErrorKey.COMMON_RATE_LIMITED,
+        error_key: StrEnum | str | None = ErrorKey.COMMON_RATE_LIMITED,
         error_params: dict[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
         retry_after_seconds: int | None = None,
@@ -104,3 +104,22 @@ class RateLimitExceededException(GeneralException):
             headers=resolved_headers or None,
         )
         self.retry_after_seconds = retry_after_seconds
+
+
+class ActionNotAllowed(GeneralException):
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        error_key: StrEnum | str | None = ErrorKey.PERMISSION_ACTION_NOT_ALLOWED,
+        error_params: dict[str, str | int] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=(status_code or http_status.HTTP_403_FORBIDDEN),
+            status=ResponseStatus.ACTION_NOT_ALLOWED,
+            error_key=error_key,
+            error_params=error_params,
+            headers=headers,
+        )

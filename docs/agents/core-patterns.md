@@ -25,8 +25,8 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 ## Exceptions & Error Keys (`app.core.api`)
 
 - Raise `GeneralException` subclasses handled by `app/core/exception_handlers.py`:
-  - `InvalidInput` (default `400`), `NotFoundException` (`404`), `NotAuthorizedException` (`401`), `RateLimitExceededException` (`429`), or `ActionNotAllowed` (`403`, `app.account.exceptions`).
-- Pass an `ErrorKey` enum value (`app/core/api/error_keys.py`) plus optional `error_params` and `headers`. Never raise raw `fastapi.HTTPException`.
+  - `InvalidInput` (default `400`), `NotFoundException` (`404`), `NotAuthorizedException` (`401`), `RateLimitExceededException` (`429`), or `ActionNotAllowed` (`403`).
+- Pass a module-owned `StrEnum` (e.g., `AccountErrorKey`, `FileErrorKey`, `JobErrorKey`) or core `ErrorKey` (`app/core/api/error_keys.py`) plus optional `error_params` and `headers`. Never raise raw `fastapi.HTTPException`.
 
 ## Domain Events & Listeners
 
@@ -36,22 +36,22 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 
 ## Queue Tasks & Cron Scheduling
 
-- **Define task:** Subclass `BaseTask` (`app.core.services.queue`), decorate with `@queued`, set `__task_name__ = '<mod>.<action>'`, and implement `async def run(self, ...)`. For cron schedules, add `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '0 3 * * *'}]` (see `app/core/files/tasks.py`).
+- **Define task:** Subclass `BaseTask` (`app.core.services.queue`), decorate with `@queued`, set `__task_name__ = '<mod>.<action>'`, and implement `async def run(self, ...)`. For cron schedules, add `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '0 3 * * *'}]` (see `app/files/tasks.py`).
 - **Register & enqueue:** Import the module's `tasks` in `app/core/tasks.py`. Push tasks via `QueueServiceDep` (`await queue_service.push(task=MyTask, data={...})`).
 - **Worker DI rule:** Taskiq workers cannot use FastAPI `Depends`. Always construct sessions with `async_session()` and services with `build_*_service(session)` helpers (e.g., `build_job_service`, `build_file_service`).
 
-## Persistent Background Jobs (`app.core.jobs`)
+## Persistent Background Jobs (`app.jobs`)
 
-- Add new job types to `JobType` (`app/core/jobs/enums.py`).
-- Start a tracked job from an endpoint/service via `JobServiceDep`: `await job_service.start_job(user_id=user.id, type_id=JobType.MY_JOB, task=MyTask, meta={...}, task_data={...})`. This persists a `PENDING` row in `core_jobs`, injects `job_id` into `task_data`, and marks `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing raises.
-- Inside the worker task, use `build_job_service(session)` (`app.core.jobs.deps`) and call `mark_running(job_id, meta_patch=...)`, `update_progress(job_id, meta_patch=...)`, `mark_completed(...)`, `mark_failed(job_id, error=..., error_key=..., error_params=...)`, or `mark_cancelled(...)`.
-- Polling endpoint `GET /api/v1/jobs/{external_id}` (`app/core/jobs/routes.py`) is already wired and scoped to `ActiveUser.id`.
+- Define job type IDs in your module's `enums.py` (`IntEnum` / `int`). `JobErrorKey` lives in `app.jobs` (`app/jobs/enums.py`).
+- Start a tracked job from an endpoint/service via `JobServiceDep` (imported from `app.jobs`): `await job_service.start_job(user_id=user.id, type_id=MyJobType.MY_JOB, task=MyTask, meta={...}, task_data={...})`. This persists a `PENDING` row in `jobs_tasks`, injects `job_id` into `task_data`, and marks `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
+- Inside the worker task, import `build_job_service(session)` from `app.jobs` and call `mark_running(job_id, meta_patch=...)`, `update_progress(job_id, meta_patch=...)`, `mark_completed(...)`, `mark_failed(job_id, error=..., error_key=..., error_params=...)`, or `mark_cancelled(...)`.
+- Polling endpoint `GET /api/v1/jobs/{external_id}` (`app/jobs/routes.py`) uses `ActiveUser` (`app.account`) and stores `jobs_tasks.user_id` as an opaque integer without a cross-module FK or ORM relationship.
 
-## Direct-to-Storage Uploads (`app.core.files`)
+## Direct-to-Storage Uploads (`app.files`)
 
-- Add file types to `FileType` (`app/core/files/enums.py`).
-- Define an `UploadPolicy` (`app/core/files/policies.py`: `upload_type`, `file_type`, `bucket_attr`, `key_prefix`, `allowed_extensions`, `allowed_content_types`, `extension_content_types`, `max_size_bytes`, `ttl`, optional async `pre_sign_guard`) and register it at module startup via `register_upload_policy(...)`.
-- Presigned upload flow is already exposed at `POST /api/v1/storage/upload-url` and `POST /api/v1/storage/files/{external_id}/finish`. Use `FileServiceDep` / `build_file_service(session)` for `create_download_url`, `get_content`, and `delete`. `CleanupExpiredFilesTask` purges expired/stale files daily.
+- Define file type IDs in your module's `enums.py` (`IntEnum` / `int`). `FileErrorKey` lives in `app.files` (`app/files/enums.py`).
+- Define an `UploadPolicy` (`app.files`: `upload_type`, `file_type`, `bucket_attr`, `key_prefix`, `allowed_extensions`, `allowed_content_types`, `extension_content_types`, `max_size_bytes`, `ttl`, optional async `pre_sign_guard` receiving `UserDTO`) and register it at module startup via `register_upload_policy(...)` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
+- Presigned upload endpoints `POST /api/v1/storage/upload-url` and `POST /api/v1/storage/files/{external_id}/finish` (`app/files/routes.py`) use `ActiveUser` (`app.account`) and store `files_storage_files.user_id` as an opaque integer without a cross-module FK or ORM relationship. Import `FileServiceDep` / `build_file_service(session)` from `app.files` for `create_download_url`, `get_content`, and `delete`. `CleanupExpiredFilesTask` (`app/files/tasks.py`) purges expired/stale files daily.
 
 ## Mail, Storage, Logging & Config
 

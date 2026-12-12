@@ -2,17 +2,16 @@ from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
-from pydantic import BaseModel
 
 from app.account.dependencies.repositories import TokenRepoDep, UserRepoDep
-from app.account.exceptions import InvalidInput
+from app.account.enums import AccountErrorKey
 from app.account.gateway import AccountGateway as AccountGatewayClass
 from app.account.gateway import AccountGatewayInterface
 from app.account.models.user import User
 from app.account.schemas.user import UserDTO
 from app.account.services.auth import AuthService as AuthServiceClass
 from app.account.services.user import UserService as UserServiceClass
-from app.core.api import ErrorKey, NotAuthorizedException
+from app.core.api import InvalidInput, NotAuthorizedException
 from app.core.configs import app_config
 from app.core.deps import EventsServiceDep, MailServiceDep
 
@@ -41,41 +40,38 @@ async def get_gateway(user_service: Annotated[UserServiceClass, Depends(get_user
     return AccountGatewayClass(user_service=user_service)
 
 
-class CurrentUserGetter:
-    def __init__(self, schema: type[BaseModel] | None = None):
-        self._schema = schema
-
-    async def __call__(
-        self,
-        auth_service: Annotated[AuthServiceClass, Depends(get_auth_service)],
-        token: Annotated[str, Depends(reusable_oauth2)],
-    ) -> User | BaseModel:
-        try:
-            user = await auth_service.get_user_by_access_token(token)
-        except (InvalidInput, NotAuthorizedException):
-            raise NotAuthorizedException('Invalid credentials', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
-
-        return self._schema(**user.to_dict()) if self._schema else user
+async def get_current_user(
+    auth_service: Annotated[AuthServiceClass, Depends(get_auth_service)],
+    token: Annotated[str, Depends(reusable_oauth2)],
+) -> User:
+    try:
+        return await auth_service.get_user_by_access_token(token, require_active=False)
+    except (InvalidInput, NotAuthorizedException):
+        raise NotAuthorizedException('Invalid credentials', error_key=AccountErrorKey.INVALID_ACCESS_TOKEN)
 
 
-class ActiveUserGetter:
-    def __init__(self, schema: type[BaseModel] | None = None):
-        self._schema = schema
+async def get_active_user(user: Annotated[User, Depends(get_current_user)]) -> User:
+    if not user.is_active():
+        raise NotAuthorizedException('Invalid credentials', error_key=AccountErrorKey.INVALID_ACCESS_TOKEN)
 
-    async def __call__(self, user: Annotated[User, Depends(CurrentUserGetter())]) -> User | BaseModel:
-        if not user.is_active():
-            raise NotAuthorizedException('Invalid credentials', error_key=ErrorKey.AUTH_INVALID_ACCESS_TOKEN)
+    return user
 
-        return self._schema(**user.to_dict()) if self._schema else user
+
+async def get_current_user_dto(user: Annotated[User, Depends(get_current_user)]) -> UserDTO:
+    return UserDTO.model_validate(user)
+
+
+async def get_active_user_dto(user: Annotated[User, Depends(get_active_user)]) -> UserDTO:
+    return UserDTO.model_validate(user)
 
 
 AuthServiceDep = Annotated[AuthServiceClass, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserServiceClass, Depends(get_user_service)]
-CurrentUserDep = Annotated[User, Depends(CurrentUserGetter())]
-ActiveUserDep = Annotated[User, Depends(ActiveUserGetter())]
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
+ActiveUserDep = Annotated[User, Depends(get_active_user)]
 
 # External
 
-CurrentUser = Annotated[User, Depends(CurrentUserGetter(UserDTO))]
-ActiveUser = Annotated[User, Depends(ActiveUserGetter(UserDTO))]
+CurrentUser = Annotated[UserDTO, Depends(get_current_user_dto)]
+ActiveUser = Annotated[UserDTO, Depends(get_active_user_dto)]
 AccountGateway = Annotated[AccountGatewayInterface, Depends(get_gateway)]

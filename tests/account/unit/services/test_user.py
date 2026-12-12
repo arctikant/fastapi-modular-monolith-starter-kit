@@ -6,16 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.functions import count
 
 from app.account.dependencies.repositories import get_token_repository, get_user_repository
-from app.account.enums import TokenType
+from app.account.enums import AccountErrorKey, TokenType
 from app.account.events import UserDeleted
-from app.account.exceptions import InvalidInput
 from app.account.models.token import Token
 from app.account.models.user import User
 from app.account.schemas.user import UserUpdateRequest
 from app.account.security import verify_password
 from app.account.services.auth import AuthService
 from app.account.services.user import UserService
-from app.core.api import ErrorKey
+from app.core.api import InvalidInput
 from app.core.db import ListParams, PaginatedResult, Pagination
 from tests.account.factories.token import TokenFactory
 from tests.factories.user import UserFactory
@@ -75,26 +74,26 @@ class TestUserService:
 
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
             await user_service.update(users[0], user_data)
-        assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
+        assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 
         # Check that cannot change username to existing one
         user_data = UserUpdateRequest(username=users[1].username)
 
         with pytest.raises(InvalidInput, match='Username is already in use') as exc:
             await user_service.update(users[0], user_data)
-        assert exc.value.error_key == ErrorKey.AUTH_USERNAME_IN_USE.value
+        assert exc.value.error_key == AccountErrorKey.USERNAME_IN_USE.value
 
         # Check that cannot change password without current_password or with wrong current_password
         with pytest.raises(InvalidInput, match='Current password is incorrect') as exc:
             await user_service.update(users[0], UserUpdateRequest(password='newpassword123'))
-        assert exc.value.error_key == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
+        assert exc.value.error_key == AccountErrorKey.INCORRECT_CURRENT_PASSWORD.value
 
         with pytest.raises(InvalidInput, match='Current password is incorrect') as exc:
             await user_service.update(
                 users[0],
                 UserUpdateRequest(current_password='wrong_password', password='newpassword123'),
             )
-        assert exc.value.error_key == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
+        assert exc.value.error_key == AccountErrorKey.INCORRECT_CURRENT_PASSWORD.value
 
         # Check that can change password with valid current_password and revokes refresh tokens
         await user_service.update(
@@ -126,12 +125,12 @@ class TestUserService:
         # Cannot use existing email
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
             await user_service.update(user, UserUpdateRequest(email='other@example.com'))
-        assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
+        assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 
         # Cannot use another user's pending email
         with pytest.raises(InvalidInput, match='Email is already in use') as exc:
             await user_service.update(user, UserUpdateRequest(email='other_pending@example.com'))
-        assert exc.value.error_key == ErrorKey.AUTH_EMAIL_IN_USE.value
+        assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 
         # Valid new email sets pending_email without modifying primary email
         await user_service.update(user, UserUpdateRequest(email='new_valid@example.com'))

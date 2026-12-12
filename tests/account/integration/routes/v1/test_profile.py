@@ -7,7 +7,8 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.config import account_config
-from app.core.api import ErrorKey, ResponseStatus
+from app.account.enums import AccountErrorKey
+from app.core.api import ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -45,7 +46,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
+        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_update_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -77,7 +78,7 @@ class TestProfileRouter:
             json={'current_password': 'wrong_password', 'password': 'newpassword123'},
         )
         assert bad_response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert bad_response.json()['error_key'] == ErrorKey.AUTH_INCORRECT_CURRENT_PASSWORD.value
+        assert bad_response.json()['error_key'] == AccountErrorKey.INCORRECT_CURRENT_PASSWORD.value
 
         # Correct current_password succeeds and revokes existing refresh tokens
         ok_response = await client.patch(
@@ -95,7 +96,7 @@ class TestProfileRouter:
             json={'refresh_token': tokens['refresh_token']['token']},
         )
         assert refresh_response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert refresh_response.json()['error_key'] == ErrorKey.AUTH_INVALID_REFRESH_TOKEN.value
+        assert refresh_response.json()['error_key'] == AccountErrorKey.INVALID_REFRESH_TOKEN.value
 
     async def test_unauthorized_user_cant_update_profile(self, client: AsyncClient):
         response = await client.patch(
@@ -107,7 +108,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
+        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_delete_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -134,7 +135,7 @@ class TestProfileRouter:
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
         assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == ErrorKey.AUTH_INVALID_ACCESS_TOKEN.value
+        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_request_email_change(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create(email='current@example.com')
@@ -215,7 +216,7 @@ class TestProfileRouter:
 
         assert limited_response.status_code == http_status.HTTP_400_BAD_REQUEST
         limited_body = limited_response.json()
-        assert limited_body['error_key'] == ErrorKey.AUTH_VERIFICATION_RATE_LIMITED.value
+        assert limited_body['error_key'] == AccountErrorKey.VERIFICATION_RATE_LIMITED.value
         assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
 
     def _validate_profile_response_structure(self, body: dict) -> bool:

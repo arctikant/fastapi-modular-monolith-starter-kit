@@ -2,11 +2,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.account.dependencies.services import ActiveUserGetter, UserServiceDep
+from app.account.dependencies.services import UserServiceDep, get_active_user
+from app.account.enums import AccountErrorKey
 from app.account.schemas.user import PublicUserResponse, UserListQuery
 from app.core.api import (
     ConfigurableRateLimiter,
-    ErrorKey,
     NotFoundException,
     PaginatedResponse,
     Response,
@@ -16,7 +16,7 @@ from app.core.api import (
 router = APIRouter(
     dependencies=[
         Depends(ConfigurableRateLimiter(times=3, seconds=60)),
-        Depends(ActiveUserGetter()),
+        Depends(get_active_user),
     ]
 )
 
@@ -36,6 +36,6 @@ async def get(user_id: int, user_service: UserServiceDep) -> Response[PublicUser
     user = await user_service.get(user_id)
 
     if user is None:
-        raise NotFoundException('User not found', error_key=ErrorKey.AUTH_USER_NOT_FOUND)
+        raise NotFoundException('User not found', error_key=AccountErrorKey.USER_NOT_FOUND)
 
     return Response(data=user)

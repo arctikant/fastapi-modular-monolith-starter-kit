@@ -5,8 +5,8 @@ from fastapi import status as http_status
 from starlette.requests import Request
 from starlette.responses import Response as StarletteResponse
 
-from app.account.exceptions import ActionNotAllowed
 from app.core.api import (
+    ActionNotAllowed,
     ErrorKey,
     GeneralException,
     InvalidInput,

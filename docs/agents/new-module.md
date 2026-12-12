@@ -10,7 +10,7 @@ app/<module>/
 ├── config.py                    # Optional module BaseConfig subclass
 ├── enums.py                     # Module StrEnum / IntEnum types
 ├── events.py                    # Public BaseEvent subclasses (dispatched by this module)
-├── exceptions.py                # Module GeneralException subclasses (e.g., ActionNotAllowed)
+├── exceptions.py                # Optional module GeneralException subclasses (core exports ActionNotAllowed, InvalidInput, etc.)
 ├── gateway.py                   # <Module>GatewayInterface(ABC) + <Module>Gateway implementation
 ├── listeners.py                 # Optional @listener(...) handlers subscribed to other modules' events
 ├── routers.py                   # Aggregates versioned route files into router_v1
@@ -34,7 +34,7 @@ app/<module>/
 - **Models (`models/`):**
   - Inherit `BaseModel` (and `SoftDeleteMixin` when soft-delete is needed) from `app.core.db`.
   - Prefix `__tablename__` with module name in plural snake_case (`<module>_<entities>`, e.g., `account_users`).
-  - Expose opaque public IDs via `external_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), unique=True, index=True, nullable=False, default=uuid4)` when internal sequential IDs shouldn't leak (see `app/core/jobs/models.py` and `app/core/files/models.py`).
+  - Expose opaque public IDs via `external_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), unique=True, index=True, nullable=False, default=uuid4)` when internal sequential IDs shouldn't leak (see `app/jobs/models.py` and `app/files/models.py`). Keep cross-module actor references like `user_id: Mapped[int]` as opaque integer identifiers without cross-module SQL foreign keys or ORM `relationship()`.
 - **Schemas (`schemas/`):**
   - Split cleanly: `*Base` (`ConfigDict(use_enum_values=True, from_attributes=True)`), `*CreateRequest` / `*UpdateRequest`, `*Response`, internal repository DTOs (`*Create` / `*Update`), cross-module `*DTO`, and optional `*ListQuery` (see `app/account/schemas/user.py`).
 - **Repositories (`repositories/`):**
@@ -43,10 +43,10 @@ app/<module>/
   - Keep repositories free of password hashing, authentication checks, and business decisions, and avoid calling `commit()` inside them; let services control transactions across repositories (and offload CPU-bound password hashing in services via async `hash_password`/`verify_password`).
 - **Services (`services/`):**
   - Constructor-inject repositories and core interfaces (`EventsServiceInterface`, `MailServiceInterface`, `QueueServiceInterface`, etc.) — see `app/account/services/user.py`.
-  - Never accept raw HTTP `Request` objects or raise raw `HTTPException`; raise `GeneralException` subclasses with `ErrorKey`.
+  - Never accept raw HTTP `Request` objects or raise raw `HTTPException`; raise `GeneralException` subclasses (`app.core.api`) with a module-owned `<Module>ErrorKey(StrEnum)` (or core `ErrorKey` for shared errors).
   - Stage writes via synchronous `repo.create(...)` / `repo.update(...)` / `repo.save(...)`, finish with `await repo.commit()`, then dispatch domain events via `self._events.dispatch(...)`.
 - **Policies (`policies/`):**
-  - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (`ActiveUserDep` inside `app/account/`, plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.account.exceptions`).
+  - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (`ActiveUserDep` inside `app/account/`, plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.core.api`).
   - Attach to routes with `dependencies=[Depends(can_...)]` or await directly inside service methods.
 - **Dependencies (`dependencies/`):**
   - `dependencies/repositories.py`: define `get_<entity>_repository(db: DBSessionDep)` and `<Entity>RepoDep = Annotated[..., Depends(...)]`.
@@ -58,6 +58,14 @@ app/<module>/
   - Keep routes thin: validate input via Pydantic, enforce auth/rate-limits/policies via `Depends`, delegate to service, return `Response[T]` or `PaginatedResponse[list[T]]`.
   - Aggregate versioned route routers into `router_v1` in `app/<module>/routers.py` (see `app/account/routers.py`).
 
+## Architectural Boundary Contracts (`pyproject.toml`)
+
+- **Core isolation:** Add `"app.<mod>"` to `forbidden_modules` in `"Core infrastructure must not import domain modules"`, and add any new shared `app.core.<pkg>` subpackage to its `source_modules` (keeping `app.core.{routers,listeners,tasks}` and `app.main` separate).
+- **Facade enforcement (`forbidden`, NOT `independence`):** Add `"app.<mod>"` to `source_modules` of existing module facade contracts, and add a new facade `forbidden` contract with `allow_indirect_imports = true` listing `app.<mod>.*` internals in `forbidden_modules` (so cross-module callers can only import `app/<mod>/__init__.py`). Use `independence` only between modules with zero coupling (not even via public facades).
+- **Central wiring exception:** Do not list `app.<mod>.listeners` or `app.<mod>.tasks` in a facade contract whose `source_modules` include `app.core.listeners` or `app.core.tasks` (those central wiring files intentionally import them).
+- **Keep submodule lists synced & add `layers`:** Whenever you add or remove an internal file/subpackage (e.g., `policies/`, `exceptions.py`), update the module's `forbidden_modules` in `pyproject.toml` immediately, and define a `layers` contract (`routes -> services -> repositories -> models`) for every domain module.
+- **No silent contract bypasses:** Never silence a broken `import-linter` contract by adding `ignore_imports` or weakening `forbidden_modules` without explicit user approval.
+
 ## End-to-End Wiring Checklist
 
 1. Import every new model in `app/core/models.py`.
@@ -66,5 +74,5 @@ app/<module>/
 4. Include `router_v1` in `app/core/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
 5. If `listeners.py` exists, import it in `app/core/listeners.py`.
 6. If `tasks.py` exists, import it in `app/core/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
-7. Register any new `FileType` + `UploadPolicy`, `JobType`, `ErrorKey` / `JobErrorKey`, and config keys (`.sample.env` / `.test.env`).
-8. Add unit tests (`tests/<module>/unit/`) and integration tests (`tests/<module>/integration/`) plus factories, then run `ruff`, `ty`, and `pytest`.
+7. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, configure `.sample.env` / `.test.env`, and add the module to `[tool.importlinter]` in `pyproject.toml`.
+8. Add unit tests (`tests/<module>/unit/`) and integration tests (`tests/<module>/integration/`) plus factories, then run `ruff`, `ty`, `lint-imports`, and `pytest`.

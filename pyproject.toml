@@ -42,6 +42,7 @@ dev = [
   "freezegun>=1.5.5",
   "cerberus>=1.3.8",
   "httpx>=0.29.0",
+  "import-linter>=2.3",
 ]
 
 [tool.ruff]
@@ -97,4 +98,149 @@ testpaths = [
 env_override_existing_values = 1
 env_files = [
     ".test.env"
+]
+
+[tool.importlinter]
+root_package = "app"
+
+# Maintaining `[tool.importlinter]` contracts:
+# 1. New domain module `app.<mod>`:
+#    - Add `"app.<mod>"` to Contract 1 (`forbidden_modules`) and to existing module facade contracts (`source_modules`).
+#    - Add a per-module facade `forbidden` contract (`allow_indirect_imports = true`) listing all internal submodules
+#      (exclude `listeners`/`tasks` when `app.core.listeners`/`app.core.tasks` are in `source_modules`), plus a `layers` contract.
+#    - Only use an `independence` contract between domain modules that have zero coupling (not even via `__init__.py` facades).
+# 2. Submodule / core package changes:
+#    - Keep each module's `forbidden_modules` in sync when adding/removing internal files (e.g., `policies`, `exceptions`).
+#    - Add any new shared `app.core.<pkg>` package to Contract 1 (`source_modules`).
+
+[[tool.importlinter.contracts]]
+name = "Core infrastructure must not import domain modules"
+type = "forbidden"
+source_modules = [
+    "app.core.api",
+    "app.core.configs",
+    "app.core.db",
+    "app.core.services",
+    "app.core.deps",
+    "app.core.exception_handlers",
+    "app.core.middlewares",
+]
+forbidden_modules = [
+    "app.account",
+    "app.files",
+    "app.jobs",
+]
+
+[[tool.importlinter.contracts]]
+name = "Account module must not import peer domain modules"
+type = "forbidden"
+source_modules = [
+    "app.account",
+]
+forbidden_modules = [
+    "app.files",
+    "app.jobs",
+]
+
+[[tool.importlinter.contracts]]
+name = "External modules must not import account internals"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.core.routers",
+    "app.core.listeners",
+    "app.core.tasks",
+    "app.main",
+    "app.files",
+    "app.jobs",
+]
+forbidden_modules = [
+    "app.account.config",
+    "app.account.dependencies",
+    "app.account.emails",
+    "app.account.enums",
+    "app.account.events",
+    "app.account.gateway",
+    "app.account.models",
+    "app.account.repositories",
+    "app.account.routers",
+    "app.account.routes",
+    "app.account.schemas",
+    "app.account.security",
+    "app.account.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "External modules must not import files internals"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.core.routers",
+    "app.core.listeners",
+    "app.core.tasks",
+    "app.main",
+    "app.account",
+    "app.jobs",
+]
+forbidden_modules = [
+    "app.files.deps",
+    "app.files.enums",
+    "app.files.models",
+    "app.files.policies",
+    "app.files.repository",
+    "app.files.routes",
+    "app.files.schemas",
+    "app.files.service",
+]
+
+[[tool.importlinter.contracts]]
+name = "External modules must not import jobs internals"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.core.routers",
+    "app.core.listeners",
+    "app.core.tasks",
+    "app.main",
+    "app.account",
+    "app.files",
+]
+forbidden_modules = [
+    "app.jobs.deps",
+    "app.jobs.enums",
+    "app.jobs.models",
+    "app.jobs.repository",
+    "app.jobs.routes",
+    "app.jobs.schemas",
+    "app.jobs.service",
+]
+
+[[tool.importlinter.contracts]]
+name = "Account module enforces layered architecture"
+type = "layers"
+layers = [
+    "app.account.routes",
+    "app.account.services",
+    "app.account.repositories",
+    "app.account.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "Files module enforces layered architecture"
+type = "layers"
+layers = [
+    "app.files.routes",
+    "app.files.service",
+    "app.files.repository",
+    "app.files.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "Jobs module enforces layered architecture"
+type = "layers"
+layers = [
+    "app.jobs.routes",
+    "app.jobs.service",
+    "app.jobs.repository",
+    "app.jobs.models",
 ]

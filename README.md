@@ -22,13 +22,13 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 
 ## Highlights
 
-- **Modular Monolith Boundaries** — Self-contained modules communicate synchronously via typed `Gateways` (exposing DTOs, not ORM models) and asynchronously via domain events, making future microservice extraction straightforward.
+- **Modular Monolith Boundaries** — Self-contained modules communicate synchronously via typed `Gateways` (exposing DTOs, not ORM models) and asynchronously via domain events, verified automatically with `import-linter` contracts.
 - **Async Data Layer** — `SQLAlchemy 2.0+` (async), `psycopg3`, and `Alembic`, with `BaseModel`, `SoftDeleteMixin`, and a generic `BaseRepository` supporting pagination, sorting, filtering, and search.
 - **Auth & Account Module** — Complete JWT authentication, DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
-- **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`core_jobs`) and a status polling API.
-- **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`core_files`), and scheduled cleanup.
+- **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/jobs/`) and a status polling API.
+- **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/files/`), and scheduled cleanup.
 - **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`aiocache`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and standardized API responses/exceptions.
-- **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff` and `ty`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
+- **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff`, `ty`, and `import-linter`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
 
 ## Table of Contents
 
@@ -54,7 +54,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
   - [Account (Authorization and Authentication) module](#account-authorization-and-authentication-module)
 - [Development Environment and Tooling](#development-environment-and-tooling)
   - [Package manager and deployment](#package-manager-and-deployment)
-  - [Static code analyzers, linters and formatters](#static-code-analyzers-linters-and-formatters)
+  - [Static code analyzers, linters and boundary checks](#static-code-analyzers-linters-and-boundary-checks)
   - [Testing](#testing)
   - [AI-Assisted Development](#ai-assisted-development)
 - [Contributing](#contributing)
@@ -90,12 +90,10 @@ For local `uv` dependency installation, Alembic migrations, linters, and tests, 
 app/
 ├── main.py                      # FastAPI app, lifespan, middlewares, exception handlers, /api/v1 router
 ├── backend_pre_start.py         # DB readiness check before app startup
-├── core/                        # Shared infrastructure & cross-cutting capabilities
+├── core/                        # Pure shared infrastructure & cross-cutting capabilities
 │   ├── api/                     # Response envelopes, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
-│   ├── files/                   # Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
-│   ├── jobs/                    # Persistent background job tracking (Job, JobService, /jobs API)
 │   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, queue, storage)
 │   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, @cached, @queued, @listener, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
@@ -104,22 +102,23 @@ app/
 │   ├── models.py                # Central import point for SQLAlchemy models (used by Alembic)
 │   ├── routers.py               # Top-level v1 router composition
 │   └── tasks.py                 # Central import point for Taskiq tasks & schedules
-└── account/                     # Example domain module (Auth, Users, Profile)
-    ├── __init__.py              # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
-    ├── dependencies/            # Internal & external FastAPI DI definitions
-    ├── emails/                  # Email template classes (templates.py) & HTML views
-    ├── models/                  # SQLAlchemy models
-    ├── repositories/            # Data access layer
-    ├── routes/v1/               # Versioned endpoint definitions
-    ├── schemas/                 # Pydantic request/response schemas & DTOs
-    ├── services/                # Business logic layer
-    ├── config.py                # Module-specific settings
-    ├── enums.py                 # Module enums
-    ├── events.py                # Public domain events
-    ├── exceptions.py            # Module exceptions
-    ├── gateway.py               # Public sync entry point for other modules
-    ├── routers.py               # Module router aggregation
-    └── security.py              # Password hashing, HMAC token helpers & JWT helpers
+├── account/                     # Built-in domain module (Auth, Users, Profile)
+│   ├── __init__.py              # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
+│   ├── dependencies/            # Internal & external FastAPI DI definitions
+│   ├── emails/                  # Email template classes (templates.py) & HTML views
+│   ├── models/                  # SQLAlchemy models
+│   ├── repositories/            # Data access layer
+│   ├── routes/v1/               # Versioned endpoint definitions
+│   ├── schemas/                 # Pydantic request/response schemas & DTOs
+│   ├── services/                # Business logic layer
+│   ├── config.py                # Module-specific settings
+│   ├── enums.py                 # Module enums
+│   ├── events.py                # Public domain events
+│   ├── gateway.py               # Public sync entry point for other modules
+│   ├── routers.py               # Module router aggregation
+│   └── security.py              # Password hashing, HMAC token helpers & JWT helpers
+├── files/                       # Built-in module: Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
+└── jobs/                        # Built-in module: Persistent background job tracking (Job, JobService, /jobs API)
 ```
 
 - **Inside each module:** requests follow a layered flow (`routes -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries.
@@ -228,7 +227,7 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
     With this configuration hook, you can set `RATE_LIMITER_ENABLED=False` in `.test.env` to disable rate limiting in tests.
 
-- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`) and `ErrorKey` with optional `error_key`, `error_params`, and HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers`.
+- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`, `ActionNotAllowed`) and core `ErrorKey` values with optional `error_key`, `error_params`, and HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers` (module-specific error keys live in each module's `enums.py`).
 
 ### Config
 
@@ -256,7 +255,7 @@ In `app/our_module/policies/users.py`:
 
 ```python
 from app.account import ActiveUser
-from app.account.exceptions import ActionNotAllowed
+from app.core.api import ActionNotAllowed
 
 async def can_update(user: ActiveUser) -> bool:
     # Any logic needed to restrict access to this action.
@@ -353,10 +352,10 @@ AccountGateway = Annotated[AccountGatewayInterface, Depends(get_gateway)]
 In `app/account/__init__.py`, explicitly declare the module's public exports:
 
 ```python
-from app.account.dependencies.services import ActiveUser, AccountGateway, CurrentUser
+from app.account.dependencies.services import AccountGateway, ActiveUser, CurrentUser
 from app.account.events import UserCreated, UserDeleted
-from app.account.schemas.user import UserDTO
 from app.account.routers import router_v1
+from app.account.schemas.user import UserDTO
 
 __all__ = [
     'router_v1',
@@ -539,33 +538,34 @@ async def index(queue_service: QueueServiceDep) -> Response:
 
 **Used:**
 
-- Persistent job tracking table: `core_jobs` (`app.core.jobs.models.Job`)
+- Persistent job tracking table: `jobs_tasks` (`app.jobs.models.Job`)
 - JSONB metadata updates and active-job queries: `JobRepository`
 
 **Key Notes:**
 
-- `app.core.jobs` provides DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
-- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and the project's `JobType` enum live in `app/core/jobs/enums.py`. Register application job types in `JobType` (or any custom `IntEnum`).
-- `JobService` is injected into routes/services via `JobServiceDep` (from `app.core.jobs.deps`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
+- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
+- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
+- `jobs_tasks.user_id` is stored as an opaque integer identifier (indexed, with no cross-module SQL foreign key or ORM relationship).
+- `JobService` is injected into routes/services via `JobServiceDep` (from `app.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
 - `job_service.start_job(...)` creates a `PENDING` job record and pushes the `BaseTask` onto `QueueService` with `job_id`, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
 - Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
-- Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to the authenticated user).
+- Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to `ActiveUser.id`).
 
 ### File uploads
 
 **Used:**
 
-- Persistent file metadata table: `core_files` (`app.core.files.models.StorageFile`)
+- Persistent file metadata table: `files_storage_files` (`app.files.models.StorageFile`)
 - Direct-to-object-storage presigned upload flow: `FileService`
-- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.core.files.tasks`)
+- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.files.tasks`)
 
 **Key Notes:**
 
-- `app.core.files` coordinates DB records in `core_files` with object storage operations via `StorageServiceInterface`.
-- `FileStatus` (`INIT`, `SUCCESS`) and `FileType` live in `app/core/files/enums.py`. Register application-specific file types in `FileType` (or any custom `IntEnum`).
-- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.core.files`.
-- `FileService` is injected into routes/services via `FileServiceDep` (from `app.core.files.deps`), or constructed inside background workers via `build_file_service(session)`.
-- Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (which verifies ownership, expiration, and object existence/size via `head_object`).
+- `app.files` is a built-in peer module coordinating DB records in `files_storage_files` (storing `user_id` as an opaque integer identifier without cross-module SQL FKs or ORM relationships) with object storage operations via `StorageServiceInterface`.
+- `FileStatus` (`INIT`, `SUCCESS`) and `FileErrorKey` live in `app/files/enums.py`. Pass any module-defined `IntEnum` or `int` as `file_type` on an `UploadPolicy`.
+- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard` accepting `UserDTO`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.files` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
+- `FileService` is injected into routes/services via `FileServiceDep` (from `app.files`), or constructed inside background workers via `build_file_service(session)`.
+- Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (verifying ownership via `ActiveUser.id`, expiration, and object existence/size via `head_object`).
 - `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
 - `CleanupExpiredFilesTask` runs daily at 03:00 UTC (`{'cron': '0 3 * * *'}`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
 
@@ -694,9 +694,10 @@ await logger.a_info('Something happened')
   - **PATCH** `/api/v1/account/profile` (supports username, email change via pending verification, `cancel_pending_email`, and password change verified with `current_password`)
   - **POST** `/api/v1/account/profile/resend-verification`
   - **DELETE** `/api/v1/account/profile`
-- Dependencies `CurrentUser` and `ActiveUser` retrieve the authenticated user (`UserDTO`) from the bearer access token in path operation functions.
+- Dependencies `CurrentUser` (allows authenticated non-active users) and `ActiveUser` (requires `UserStatus.ACTIVE`) retrieve the authenticated `UserDTO` from the bearer access token for cross-module routes; inside `app/account/`, `CurrentUserDep` and `ActiveUserDep` return the ORM `User`.
 - `AccountGateway` provides centralized synchronous access to the module's capabilities.
 - Exposes `UserCreated` and `UserDeleted` events for other modules to subscribe to.
+- Module-specific error keys live in `AccountErrorKey` (`app/account/enums.py`).
 
 The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
 
@@ -730,17 +731,18 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 - `docker compose exec web alembic downgrade -1` — revert the latest migration
 - `docker compose exec web alembic revision --autogenerate -m "create some table."` — generate a new migration
 
-### Static code analyzers, linters and formatters
+### Static code analyzers, linters and boundary checks
 
 **Used:**
 
 - Linter and code formatter: [Ruff](https://docs.astral.sh/ruff)
 - Type checker: [ty](https://docs.astral.sh/ty)
+- Architectural boundary linter: [Import Linter](https://import-linter.readthedocs.io)
 
 **Key Notes:**
 
-- `Ruff` enforces consistent style and lint rules, while `ty` handles static type checking.
-- Both tools can be configured in `pyproject.toml`.
+- `Ruff` enforces consistent style and lint rules, `ty` handles static type checking, and `import-linter` enforces modular monolith and layered architecture contracts.
+- All three tools are configured in `pyproject.toml`.
 
 **Ruff:**
 
@@ -751,6 +753,10 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 **ty:**
 
 - `ty check` — run type checking
+
+**import-linter:**
+
+- `lint-imports` — verify cross-module and layered architecture contracts
 
 ### Testing
 
@@ -797,7 +803,7 @@ After forking the repository, fill in the **Project Context (Customize After For
 
 ## Contributing
 
-Contributions, bug reports, and architecture suggestions are welcome! Feel free to open an issue or submit a pull request—please make sure `ruff check .`, `ty check`, and `pytest` pass before submitting changes.
+Contributions, bug reports, and architecture suggestions are welcome! Feel free to open an issue or submit a pull request—please make sure `ruff check .`, `ty check`, `lint-imports`, and `pytest` pass before submitting changes.
 
 ## License
 

@@ -3,10 +3,9 @@ from uuid import uuid4
 
 import factory
 
-from app.core.files.enums import FileStatus
-from app.core.files.models import StorageFile
+from app.files.enums import FileStatus
+from app.files.models import StorageFile
 from tests.factories.async_alchemy_factory import AsyncSQLAlchemyModelFactory
-from tests.factories.user import UserFactory
 
 
 class StorageFileFactory(AsyncSQLAlchemyModelFactory):
@@ -14,7 +13,7 @@ class StorageFileFactory(AsyncSQLAlchemyModelFactory):
         model = StorageFile
 
     external_id = factory.LazyFunction(uuid4)
-    user_id = factory.SubFactory(UserFactory)
+    user_id = factory.Sequence(lambda n: n + 1)
     bucket = 'temp-upload'
     path = factory.LazyFunction(lambda: f'uploads/1/{uuid4().hex}.pdf')
     original_name = 'article.pdf'

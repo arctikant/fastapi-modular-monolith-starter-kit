@@ -10,7 +10,7 @@ Mirror `app/` under `tests/`:
 - `tests/utils.py` — `login_user(client, user)` helper returning auth token dict.
 - `tests/factories/` — shared `AsyncSQLAlchemyModelFactory` base and cross-module factories (`user.py`, `job.py`, `file.py`).
 - `tests/<module>/factories/` — module-internal factories (e.g., `tests/account/factories/token.py`).
-- `tests/<module>/unit/{repositories,services}/` — repository & service unit tests.
+- `tests/<module>/unit/` (or `tests/<module>/unit/{repositories,services}/`) — repository & service unit tests.
 - `tests/<module>/integration/routes/v1/` — HTTP endpoint integration tests.
 
 ## Environment & DB Lifecycle
@@ -35,12 +35,12 @@ def init_factories(self, db: AsyncSession) -> None:
 ## Unit Test Conventions (Refer to `tests/account/unit/`)
 
 - **Repositories (`test_user.py`):** Instantiate `MyRepository(db=db, model=MyModel)` in a fixture. Remember `repo.create(...)` / `repo.update(...)` are synchronous; always `await repo.commit()` before asserting persisted DB state via `db.get(...)` or SQLAlchemy `select(...)`. Expect `DatabaseException` on constraint violations.
-- **Services (`test_user.py`):** Construct the service with real repositories (`get_*_repository(db)`) and `Mock` / `AsyncMock` / `MagicMock` for infrastructure ports (`events`, `mail`, `queue`, `storage`). Assert raised domain exceptions AND exact `exc.value.error_key == ErrorKey.<...>.value`.
+- **Services (`test_user.py`):** Construct the service with real repositories (`get_*_repository(db)`) and `Mock` / `AsyncMock` / `MagicMock` for infrastructure ports (`events`, `mail`, `queue`, `storage`). Assert raised domain exceptions AND exact `exc.value.error_key == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value` for core errors).
 
 ## Integration Test Conventions (Refer to `tests/account/integration/routes/v1/test_users.py`)
 
 - Use `client: AsyncClient`, create actors via factories, and authenticate via `tokens = await login_user(client=client, user=user)` (`headers={'Authorization': f"Bearer {tokens['access_token']}"}`).
-- Assert HTTP status code (`fastapi.status`), `body['code'] == ResponseStatus.<...>.value`, `body['error_key'] == ErrorKey.<...>.value` on error paths, and validate response schema shape (existing tests use `cerberus.Validator`).
+- Assert HTTP status code (`fastapi.status`), `body['code'] == ResponseStatus.<...>.value`, `body['error_key'] == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value`) on error paths, and validate response schema shape (existing tests use `cerberus.Validator`).
 
 ## Running Tests & Coverage
 

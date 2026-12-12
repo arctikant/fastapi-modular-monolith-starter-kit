@@ -6,7 +6,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 
 <!-- Replace or fill in after forking; keep concise to preserve token budget. -->
 - **Domain:** <!-- e.g., B2B SaaS invoicing API -->
-- **Built-in Modules:** `app/account/` (auth, JWT + DB tokens, registration, verification, password reset, profile, users), `app/core/` (shared infra, `jobs`, `files`, provider-abstracted services).
+- **Built-in Modules:** `app/account/` (auth, JWT + DB tokens, registration, verification, password reset, profile, users), `app/files/` (presigned S3 uploads, `UploadPolicy`, cleanup task), `app/jobs/` (persistent background job tracking & status polling API), `app/core/` (pure shared infra & provider-abstracted services).
 - **Custom Modules:** <!-- e.g., `app/billing/` (invoices, Stripe webhooks), `app/catalog/` (products) -->
 - **Project-Specific Invariants:** <!-- e.g., All monetary amounts stored as integer cents; multi-tenant scoping by `org_id` -->
 - **Workspace / Shared Docs:** <!-- Optional if embedded in a monorepo: e.g., see `../AGENTS.md` and `../docs/README.md` -->
@@ -29,21 +29,22 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 |---|---|
 | SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/core/models.py`; generate & review Alembic migration; add `delete(Model)` in FK-safe order to `db` fixture teardown in `tests/conftest.py` |
 | Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/core/routers.py` under `router_v1` |
+| Domain module (`app/<mod>/`) | Update `[tool.importlinter]` in `pyproject.toml`: add to core `forbidden_modules` & existing facade `source_modules`, add module facade (`allow_indirect_imports = true`) & `layers` contracts, and keep `forbidden_modules` / core `source_modules` synced on submodule or `app/core/<pkg>` changes |
 | Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/core/listeners.py` |
 | Background/cron task (`@queued` `BaseTask` in `app/<mod>/tasks.py`) | Import module tasks in `app/core/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
-| Upload type | Add enum member to `FileType` (`app/core/files/enums.py`) and register `UploadPolicy` via `register_upload_policy(...)` at startup |
-| Background job type | Add enum member to `JobType` (`app/core/jobs/enums.py`) |
-| API / job error key | Add `<domain>.<snake_case>` to `ErrorKey` or `JobErrorKey` (`app/core/api/error_keys.py`) |
+| Upload type | Define a module-local `IntEnum`/`int` ID and register an `UploadPolicy` via `register_upload_policy(...)` at startup (conflicting duplicates raise `ValueError`) |
+| Background job type | Define a module-local `IntEnum`/`int` ID and pass it as `type_id` to `JobService` |
+| API / domain error key | Add `<domain>.<snake_case>` to a module-local `StrEnum` (e.g., `AccountErrorKey` in `app/account/enums.py`); keep `ErrorKey` (`app/core/api/error_keys.py`) for shared core/permission keys only |
 | Environment variable | Add typed field to `AppConfig` (`app/core/configs/app.py`) or module `config.py` (`BaseConfig`), document in `.sample.env`, and set test-safe default in `.test.env` if needed |
 | Startup / seed script | Keep idempotent; invoke from `prestart.sh` (run as `python -m app.<...>`) |
 
 ## Key Coding & API Conventions
 
-- **API responses & errors:** Return `Response[T]` or `PaginatedResponse[list[T]]` (`app.core.api`). Raise `GeneralException` subclasses (`InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`, or module exceptions like `ActionNotAllowed`) with `error_key` — never raise raw `HTTPException`.
+- **API responses & errors:** Return `Response[T]` or `PaginatedResponse[list[T]]` (`app.core.api`). Raise `GeneralException` subclasses (`InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`, `ActionNotAllowed`) with `error_key` — never raise raw `HTTPException`.
 - **Repository staging vs committing:** `BaseRepository.create()`, `update()`, and `save()` are **synchronous** (stage in session); `delete()`, `delete_all()`, `flush()`, `commit()`, and `refresh()` are **async**. `create()` and `update()` call `model_dump(exclude_unset=True, exclude_none=True)` — explicit `None` field clears must be applied explicitly (see `app/account/repositories/user.py`).
-- **Auth dependencies:** Inside `app/account/` use `ActiveUserDep` / `CurrentUserDep` (ORM `User`); in all other modules import `ActiveUser` / `CurrentUser` from `app.account` (`UserDTO`).
+- **Auth dependencies & module DAG:** Inside `app/account/` use `ActiveUserDep` / `CurrentUserDep` (ORM `User`); in all peer modules (`app/files/`, `app/jobs/`, custom domain modules) import `ActiveUser` / `CurrentUser` from `app.account` (`UserDTO`). `CurrentUser` allows non-active authenticated users, while `ActiveUser` enforces `is_active()`. `app/account/` sits at the bottom of the domain module DAG and must never import `app/files` or `app/jobs`. Cross-module actor references (`user_id: Mapped[int]`) remain opaque integers without cross-module SQL FKs or ORM relationships.
 - **Config secrets:** List sensitive fields in `_default_secrets` on `BaseConfig` subclasses so `'changethis'` is rejected.
-- **Linter/type rules:** Configured in `pyproject.toml` (Ruff + `ty`, 120-char lines, single quotes). Do not duplicate or bypass config rules unnecessarily.
+- **Linter/type/boundary rules:** Configured in `pyproject.toml` (Ruff, `ty`, and `import-linter`, 120-char lines, single quotes). Do not duplicate config rules, and never bypass a broken `import-linter` contract via `ignore_imports` or loosened contracts without user approval.
 - **Tests:** Keep tests solid, but lean — prioritize critical invariants, permissions, edge cases, and error paths over boilerplate. Mirror `app/` under `tests/<module>/{unit,integration}/`; factories subclass `AsyncSQLAlchemyModelFactory` (`tests/factories/async_alchemy_factory.py`) and bind `_meta.sqlalchemy_session = db` in an `autouse` fixture.
 - **Docs hygiene:** Use repo-relative backtick paths in docs (never machine-specific `file://` URIs) and favor contracts/invariants over large code snippets.
 - **Git safety:** Do not run `git add`, `git commit`, `git push`, or `git pull` unless explicitly requested by the user.
@@ -59,6 +60,9 @@ uv run ruff check . && uv run ruff format --check <changed_files>
 # Static type check
 uv run ty check
 
+# Architectural boundary check
+uv run lint-imports
+
 # Tests (requires running Postgres/test DB from .test.env via docker compose)
 docker compose exec web pytest
 docker compose exec web pytest tests/<path_or_test_file>.py
@@ -69,7 +73,7 @@ docker compose exec web alembic upgrade head
 docker compose exec web alembic downgrade -1
 ```
 
-Always run `ruff check`, `ty check`, and relevant `pytest` targets after code changes. Always inspect autogenerated Alembic migrations before finishing.
+Always run `ruff check`, `ty check`, `lint-imports`, and relevant `pytest` targets after code changes. Always inspect autogenerated Alembic migrations before finishing.
 
 ## On-Demand Guides (Read Only When Relevant)
 
