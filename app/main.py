@@ -11,7 +11,7 @@ from app.core import listeners  # noqa: F401
 from app.core.api import ConfigurableRateLimiter
 from app.core.configs import app_config
 from app.core.exception_handlers import ExceptionHandlers
-from app.core.middlewares import LoggingMiddleware
+from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.routers import router_v1
 
 
@@ -32,15 +32,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Register middlewares
+# Register middlewares (LIFO: first added is innermost, last added is outermost)
+
+# Registering events local handler (innermost so listeners inherit bound logging context)
+app.add_middleware(EventHandlerASGIMiddleware, handlers=[local_handler])
 
 # API requests logging
 app.add_middleware(LoggingMiddleware)
 
-# Registering events local handler
-app.add_middleware(EventHandlerASGIMiddleware, handlers=[local_handler])
-
-# Set all CORS enabled origins
+# Set all CORS enabled origins (outermost)
 if app_config.BACKEND_CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
@@ -48,7 +48,7 @@ if app_config.BACKEND_CORS_ORIGINS:
         allow_credentials=True,
         allow_methods=['*'],
         allow_headers=['*'],
-        expose_headers=['Retry-After'],
+        expose_headers=['Retry-After', REQUEST_ID_HEADER],
     )
 
 # Register exception handlers

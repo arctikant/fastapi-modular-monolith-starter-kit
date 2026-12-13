@@ -1,4 +1,7 @@
+from contextlib import AbstractContextManager
 from typing import Any
+
+import structlog
 
 from app.core.services.log.base_service import LogServiceInterface
 
@@ -6,6 +9,9 @@ from app.core.services.log.base_service import LogServiceInterface
 class StructLogService(LogServiceInterface):
     def __init__(self, logger: Any) -> None:
         self._logger = logger
+
+    def bind_context(self, **kwargs: Any) -> AbstractContextManager[None]:
+        return structlog.contextvars.bound_contextvars(**kwargs)
 
     def log(self, level: int, msg: str, *args: Any, **kwargs: Any) -> Any:
         return self._logger.log(level, msg, *args, **kwargs)

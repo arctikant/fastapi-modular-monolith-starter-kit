@@ -1,8 +1,13 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 from typing import Any
 
 
 class LogServiceInterface(ABC):
+    @abstractmethod
+    def bind_context(self, **kwargs: Any) -> AbstractContextManager[None]:
+        raise NotImplementedError
+
     @abstractmethod
     def log(self, level: int, msg: str, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError

@@ -19,7 +19,7 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 
 ## Rate Limiting & Caching
 
-- **Rate limiter:** Attach `Depends(ConfigurableRateLimiter(times=..., seconds=...))` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`).
+- **Rate limiter:** Attach `Depends(ConfigurableRateLimiter(times=..., seconds=...))` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`). Keys on `request.client.host`, HTTP method, and matched route template (ignoring raw `X-Forwarded-For`), so deployments behind a reverse proxy must configure `FORWARDED_ALLOW_IPS` for Uvicorn.
 - **Caching:** Decorate path operations with `@cached(ttl=60, key_builder=...)` or inject `CacheServiceDep` (`await cache.get(key)`, `await cache.set(key, value, ttl=...)`, `await cache.delete(key)`).
 
 ## Exceptions & Error Keys (`app.core.api`)

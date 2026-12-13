@@ -158,3 +158,36 @@ class TestConfigureLogging:
             assert payload['level'] == 'info'
         finally:
             self._cleanup_logger(logger_name)
+
+    async def test_bind_context_injects_and_restores_contextvars(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        logger_name = 'test_bind_context'
+        try:
+            configured = configure_logging(
+                log_handlers=['stream'],
+                log_level='INFO',
+                log_dir=tmp_path / 'unused',
+                environment='production',
+                logger_name=logger_name,
+            )
+            service = StructLogService(configured)
+
+            with service.bind_context(request_id='req-123'):
+                service.info('sync_bound')
+                await service.a_info('async_bound')
+
+            await service.a_info('after_unbind')
+
+            captured = capsys.readouterr()
+            lines = [json.loads(line) for line in captured.err.strip().splitlines()]
+            assert len(lines) == 3
+
+            assert lines[0]['event'] == 'sync_bound'
+            assert lines[0]['request_id'] == 'req-123'
+            assert lines[1]['event'] == 'async_bound'
+            assert lines[1]['request_id'] == 'req-123'
+            assert lines[2]['event'] == 'after_unbind'
+            assert 'request_id' not in lines[2]
+        finally:
+            self._cleanup_logger(logger_name)

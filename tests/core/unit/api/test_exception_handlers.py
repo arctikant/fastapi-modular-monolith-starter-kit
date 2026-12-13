@@ -113,6 +113,16 @@ class TestExceptionHandlers:
             'error_key': ErrorKey.COMMON_INTERNAL_ERROR.value,
         }
 
+    async def test_general_exception_handler_propagates_request_id(self, request_obj: Request) -> None:
+        request_obj.state.request_id = 'req-500-xyz'
+
+        with patch('app.core.exception_handlers.logger.a_exception', new_callable=AsyncMock) as mock_log:
+            resp = await ExceptionHandlers.general_exception_handler(request_obj, RuntimeError('boom'))
+
+        mock_log.assert_awaited_once_with('unhandled_exception', request_id='req-500-xyz')
+        assert resp.status_code == http_status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert resp.headers['X-Request-ID'] == 'req-500-xyz'
+
     async def test_http_exception_handler_routing(self, request_obj: Request) -> None:
         unauth_exc = StarletteHTTPException(
             status_code=http_status.HTTP_401_UNAUTHORIZED,

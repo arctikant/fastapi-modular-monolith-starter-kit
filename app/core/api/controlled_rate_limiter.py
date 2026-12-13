@@ -1,7 +1,6 @@
 from collections.abc import Callable
 
 from fastapi_limiter.depends import RateLimiter
-from fastapi_limiter.identifier import default_identifier
 from pyrate_limiter import (
     AbstractBucket,
     BucketFactory,
@@ -24,6 +23,31 @@ from app.core.configs import app_config
 async def default_rate_limit_callback(_request: Request, _response: Response) -> None:
     """Default rate limit callback raising a structured RateLimitExceededException."""
     raise RateLimitExceededException()
+
+
+def _resolve_route_path(request: Request) -> str:
+    # FastAPI's include_router stores the full prefixed route template on effective_route_context.path,
+    # whereas scope['route'].path only holds the sub-router relative path.
+    fastapi_scope = request.scope.get('fastapi')
+    if isinstance(fastapi_scope, dict):
+        effective_ctx = fastapi_scope.get('effective_route_context')
+        effective_path = getattr(effective_ctx, 'path', None)
+        if effective_path:
+            return str(effective_path)
+
+    route = request.scope.get('route')
+    route_path = getattr(route, 'path', None)
+    if route_path:
+        return str(route_path)
+
+    return str(request.scope.get('path', ''))
+
+
+async def client_ip_identifier(request: Request) -> str:
+    """Rate-limit key built from the peer IP (resolved by trusted proxy config), HTTP method, and route template."""
+    ip = request.client.host if request.client else 'unknown'
+    path = _resolve_route_path(request)
+    return f'{ip}:{request.method}:{path}'
 
 
 class RedisBucketFactory(BucketFactory):
@@ -71,7 +95,7 @@ class ConfigurableRateLimiter(RateLimiter):
         seconds: int = 0,
         minutes: int = 0,
         hours: int = 0,
-        identifier: Callable = default_identifier,
+        identifier: Callable = client_ip_identifier,
         callback: Callable = default_rate_limit_callback,
         blocking: bool = False,
     ) -> None:

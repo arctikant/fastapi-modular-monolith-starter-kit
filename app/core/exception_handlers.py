@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.api import ErrorKey, GeneralException, ResponseStatus
 from app.core.deps import logger
+from app.core.middlewares import REQUEST_ID_HEADER
 
 
 class ExceptionHandlers:
@@ -44,7 +45,13 @@ class ExceptionHandlers:
 
     @staticmethod
     async def general_exception_handler(request: Request, exc: Exception):
-        await logger.a_exception('unhandled_exception')
+        request_id = getattr(request.state, 'request_id', None)
+        if request_id:
+            await logger.a_exception('unhandled_exception', request_id=request_id)
+            headers = {REQUEST_ID_HEADER: str(request_id)}
+        else:
+            await logger.a_exception('unhandled_exception')
+            headers = None
 
         return JSONResponse(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -53,6 +60,7 @@ class ExceptionHandlers:
                 'message': 'An internal server error occurred. Please try again later.',
                 'error_key': ErrorKey.COMMON_INTERNAL_ERROR.value,
             },
+            headers=headers,
         )
 
     @staticmethod
