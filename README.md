@@ -4,6 +4,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Ruff](https://img.shields.io/badge/linter-Ruff-D7FF64?logo=ruff&logoColor=black)](https://docs.astral.sh/ruff)
 [![ty](https://img.shields.io/badge/type%20checker-ty-blueviolet)](https://docs.astral.sh/ty)
+[![import-linter](https://img.shields.io/badge/boundaries-import--linter-blue)](https://import-linter.readthedocs.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 This project is designed to speed up building REST API applications with [FastAPI](https://fastapi.tiangolo.com) following **Layered Architecture** and **Modular Monolith** principles. Rather than a rigid ready-made product, it provides a clean set of core building blocks and conventions that are easy to understand, customize, and scale as a foundation for your backend.
@@ -14,7 +15,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 
 **Project Goals:**
 
-- Provide a clear structure and architecture for FastAPI applications based on layering and modularity, supporting comfortable long-term development, scaling, and maintenance.
+- Provide a clear structure and architecture for FastAPI applications based on layering and modularity, supporting comfortable long-term development, scaling, and maintenance by both humans and coding agents.
 - Provide practical, ready-to-use implementations for common backend needs: database layer, authorization/authentication, events, caching, rate limiting, background queues & job tracking, presigned file uploads, email, structured logging, and async testing.
 
 > [!NOTE]
@@ -23,6 +24,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 ## Highlights
 
 - **Modular Monolith Boundaries** — Self-contained modules communicate synchronously via typed `Gateways` (exposing DTOs, not ORM models) and asynchronously via domain events, verified automatically with `import-linter` contracts.
+- **AI-Agent Ready** — Ships with progressive-disclosure instructions ([`AGENTS.md`](AGENTS.md) + on-demand [`docs/agents/`](docs/agents/) guides) and mechanical guardrails (`Ruff`, `ty`, `import-linter`, `pytest`) so coding agents can add modules and features safely without architectural drift ([details](#ai-assisted-development)).
 - **Async Data Layer** — `SQLAlchemy 2.0+` (async), `psycopg3`, and `Alembic`, with `BaseModel`, `SoftDeleteMixin`, and a generic `BaseRepository` supporting pagination, sorting, filtering, and search.
 - **Auth & Account Module** — Complete JWT authentication, DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
 - **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/jobs/`) and a status polling API.
@@ -45,13 +47,13 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
   - [Events service: Async cross-module communication](#events-service-async-cross-module-communication)
   - [Cache service](#cache-service)
   - [Queue service](#queue-service)
-  - [Background jobs](#background-jobs)
-  - [File uploads](#file-uploads)
   - [Mail service](#mail-service)
   - [Logging service](#logging-service)
   - [Storage service](#storage-service)
 - [Modules](#modules)
   - [Account (Authorization and Authentication) module](#account-authorization-and-authentication-module)
+  - [Files (File uploads) module](#files-file-uploads-module)
+  - [Jobs (Background jobs) module](#jobs-background-jobs-module)
 - [Development Environment and Tooling](#development-environment-and-tooling)
   - [Package manager and deployment](#package-manager-and-deployment)
   - [Static code analyzers, linters and boundary checks](#static-code-analyzers-linters-and-boundary-checks)
@@ -66,10 +68,11 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 > This Docker setup is designed for convenient local development and is not optimized for production. Do not use `docker-compose.yaml` or `Dockerfile` as-is on production servers.
 
 1. Install [Docker](https://www.docker.com) and [Docker Compose](https://docs.docker.com/compose).
-2. Copy `.sample.env` to `.env` and update configuration parameters as needed:
+2. Copy `.sample.env` to `.env`:
    ```bash
    cp .sample.env .env
    ```
+   Then replace **all** `changethis` placeholders in `.env` (`JWT_SECRET_KEY`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_SENDER_ADDRESS`, `EMAIL_SENDER_NAME`) before starting the stack—`BaseConfig` rejects `'changethis'` on startup even in `ENVIRONMENT=local`.
 3. Build and start the stack (`web`, `db`, `redis`, `queue_worker`, `queue_scheduler`, `mailhog`, `rustfs`):
    ```bash
    docker compose build
@@ -193,15 +196,15 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
     from fastapi import Query
 
-    from app.account.schemas.user import UserListQuery, UserResponse
+    from app.account.schemas.user import PublicUserResponse, UserListQuery
     from app.core.api import PaginatedResponse
 
     @router.get('')
     async def get_list(
         user_service: UserServiceDep,
         query: Annotated[UserListQuery, Query()],
-    ) -> PaginatedResponse[list[UserResponse]]:
-        users = await user_service.get_list(query.to_list_params(), UserResponse)
+    ) -> PaginatedResponse[list[PublicUserResponse]]:
+        users = await user_service.get_list(query.to_list_params(), PublicUserResponse)
         ...
     ```
 
@@ -534,41 +537,6 @@ async def index(queue_service: QueueServiceDep) -> Response:
     )
 ```
 
-### Background jobs
-
-**Used:**
-
-- Persistent job tracking table: `jobs_tasks` (`app.jobs.models.Job`)
-- JSONB metadata updates and active-job queries: `JobRepository`
-
-**Key Notes:**
-
-- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
-- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
-- `jobs_tasks.user_id` is stored as an opaque integer identifier (indexed, with no cross-module SQL foreign key or ORM relationship).
-- `JobService` is injected into routes/services via `JobServiceDep` (from `app.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
-- `job_service.start_job(...)` creates a `PENDING` job record and pushes the `BaseTask` onto `QueueService` with `job_id`, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
-- Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
-- Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to `ActiveUser.id`).
-
-### File uploads
-
-**Used:**
-
-- Persistent file metadata table: `files_storage_files` (`app.files.models.StorageFile`)
-- Direct-to-object-storage presigned upload flow: `FileService`
-- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.files.tasks`)
-
-**Key Notes:**
-
-- `app.files` is a built-in peer module coordinating DB records in `files_storage_files` (storing `user_id` as an opaque integer identifier without cross-module SQL FKs or ORM relationships) with object storage operations via `StorageServiceInterface`.
-- `FileStatus` (`INIT`, `SUCCESS`) and `FileErrorKey` live in `app/files/enums.py`. Pass any module-defined `IntEnum` or `int` as `file_type` on an `UploadPolicy`.
-- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard` accepting `UserDTO`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.files` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
-- `FileService` is injected into routes/services via `FileServiceDep` (from `app.files`), or constructed inside background workers via `build_file_service(session)`.
-- Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (verifying ownership via `ActiveUser.id`, expiration, and object existence/size via `head_object`).
-- `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
-- `CleanupExpiredFilesTask` runs daily at 03:00 UTC (`{'cron': '0 3 * * *'}`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
-
 ### Mail service
 
 **Used:**
@@ -687,7 +655,7 @@ await logger.a_info('Something happened')
 - Password recovery endpoints:
   - **POST** `/api/v1/account/auth/restore-password`
   - **POST** `/api/v1/account/auth/reset-password`
-- Users CRUD endpoints (returns `PublicUserResponse` with `id`, `username`, `status_id` — no email PII):
+- Users read endpoints (returns `PublicUserResponse` with `id`, `username`, `status_id` — no email PII):
   - **GET** `/api/v1/account/users?sort=id:desc,username:asc&page=1&per_page=3&id=1&id=2`
   - **GET** `/api/v1/account/users/2`
 - Profile CRUD & verification endpoints:
@@ -706,6 +674,41 @@ The Account module implements authorization/authentication, email verification, 
 - **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification. Both password changes and password resets revoke all active refresh tokens for the user.
 - **Unified DB-backed tokens:** `account_tokens` stores HMAC-SHA256 hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified in constant time against the full token hash), supporting multiple concurrent refresh-token sessions per user (`POST /api/v1/account/auth/logout` revokes the targeted session).
 - **Soft-delete uniqueness:** active `email` and `username` uniqueness uses PostgreSQL partial unique indexes (`WHERE deleted_at IS NULL`) so soft-deleted users' emails and usernames can be reused.
+
+### Files (File uploads) module
+
+**Used:**
+
+- Persistent file metadata table: `files_storage_files` (`app.files.models.StorageFile`)
+- Direct-to-object-storage presigned upload flow: `FileService`
+- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.files.tasks`)
+
+**Key Notes:**
+
+- `app.files` is a built-in peer module coordinating DB records in `files_storage_files` (storing `user_id` as an opaque integer identifier without cross-module SQL FKs or ORM relationships) with object storage operations via `StorageServiceInterface`.
+- `FileStatus` (`INIT`, `SUCCESS`) and `FileErrorKey` live in `app/files/enums.py`. Pass any module-defined `IntEnum` or `int` as `file_type` on an `UploadPolicy`.
+- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard` accepting `UserDTO`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.files` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
+- `FileService` is injected into routes/services via `FileServiceDep` (from `app.files`), or constructed inside background workers via `build_file_service(session)`.
+- Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (verifying ownership via `ActiveUser.id`, expiration, and object existence/size via `head_object`).
+- `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
+- `CleanupExpiredFilesTask` runs daily at 03:00 UTC (`{'cron': '0 3 * * *'}`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
+
+### Jobs (Background jobs) module
+
+**Used:**
+
+- Persistent job tracking table: `jobs_tasks` (`app.jobs.models.Job`)
+- JSONB metadata updates and active-job queries: `JobRepository`
+
+**Key Notes:**
+
+- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
+- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
+- `jobs_tasks.user_id` is stored as an opaque integer identifier (indexed, with no cross-module SQL foreign key or ORM relationship).
+- `JobService` is injected into routes/services via `JobServiceDep` (from `app.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
+- `job_service.start_job(...)` creates a `PENDING` job record and pushes the `BaseTask` onto `QueueService` with `job_id`, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
+- Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
+- Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to `ActiveUser.id`).
 
 ## Development Environment and Tooling
 
