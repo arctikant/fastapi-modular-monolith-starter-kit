@@ -15,9 +15,3 @@ class UserRepository(BaseRepository[User, UserCreate, UserUpdate]):
     async def get_by_username(self, username: str) -> User | None:
         result = await self._db.execute(User.select_not_deleted().where(User.username == username))
         return result.scalars().first()
-
-    def update(self, model: User, data: UserUpdate) -> User:
-        user = super().update(model=model, data=data)
-        if 'pending_email' in data.model_fields_set:
-            user.pending_email = data.pending_email
-        return user

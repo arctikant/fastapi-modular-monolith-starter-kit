@@ -10,7 +10,6 @@ engine = create_async_engine(
     pool_size=5,
     max_overflow=10,
     echo=app_config.SQL_ECHO,
-    future=True,
 )
 
 async_session = async_sessionmaker(

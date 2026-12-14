@@ -14,7 +14,7 @@ from app.account.schemas.token import TokenBase, TokenGroup
 from app.account.schemas.user import UserCreate, UserCreateRequest, UserUpdate
 from app.core.api import ActionNotAllowed, InvalidInput, NotAuthorizedException
 from app.core.configs import app_config
-from app.core.db import DatabaseException
+from app.core.db import DatabaseIntegrityException
 from app.core.services.events import EventsServiceInterface
 from app.core.services.mail import EmailData, MailServiceInterface
 
@@ -108,7 +108,7 @@ class AuthService:
                 )
             )
             await self._user_repo.commit()
-        except DatabaseException:
+        except DatabaseIntegrityException:
             raise InvalidInput(
                 "Can't register user with this credentials",
                 error_key=AccountErrorKey.REGISTRATION_CONFLICT,
@@ -149,7 +149,7 @@ class AuthService:
                 )
                 await self._token_repo.delete(model=token_instance, is_soft=False)
                 await self._user_repo.commit()
-            except DatabaseException:
+            except DatabaseIntegrityException:
                 raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
             return
 

@@ -26,7 +26,7 @@ async def get_list(
     user_service: UserServiceDep,
     query: Annotated[UserListQuery, Query()],
 ) -> PaginatedResponse[list[PublicUserResponse]]:
-    users = await user_service.get_list(query.to_list_params(), PublicUserResponse)
+    users = (await user_service.get_list(query.to_list_params())).to_schema(PublicUserResponse)
 
     return PaginatedResponse(data=users.items, meta=ResponseMeta(pagination=users.pagination))
 

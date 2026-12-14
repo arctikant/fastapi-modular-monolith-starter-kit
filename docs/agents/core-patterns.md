@@ -8,8 +8,8 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 - **Sync vs async repository methods:**
   - **Synchronous (stage in session):** `create(schema)`, `update(model, schema)`, `save(model)`.
   - **Async (execute on DB):** `get(...)`, `first(...)`, `exists(...)`, `count(...)`, `get_list(...)`, `get_paginated_list(...)`, `delete(...)`, `delete_all(...)`, `refresh(...)`, `flush()`, `commit()`.
-- **`exclude_none=True` gotcha:** `BaseRepository.create()` and `update()` dump schemas via `model_dump(exclude_unset=True, exclude_none=True)`. To explicitly clear a nullable column to `None`, check `data.model_fields_set` in your repository override (pattern in `app/account/repositories/user.py`).
-- **Eager loading & pagination:** Pass `relations={'select': ['rel']}` (or `'joined'`, `'subquery'`) and `schema=MyDTO` to `get_paginated_list(params=..., schema=...)` to return `PaginatedResult[MyDTO]`. Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
+- **`exclude_unset=True` & DB exceptions:** `BaseRepository.create()` and `update()` dump schemas via `model_dump(exclude_unset=True)` (omitted fields keep defaults/existing values; explicit `None` clears nullable columns natively). `commit()` raises `DatabaseIntegrityException` on `IntegrityError` and `DatabaseException` on other `SQLAlchemyError`s (both preserve `__cause__`).
+- **Eager loading & pagination:** Pass typed SQLAlchemy loader options (`options=[selectinload(Model.rel)]`) to `get_paginated_list(params=...)` (or call standalone `paginate(db, query, params, order_by=..., options=..., unique=...)` from `app.core.db` for custom queries) to return `PaginatedResult[Model]`, and convert at the route or gateway boundary with `.to_schema(MyDTO)` (`PaginatedResult[MyDTO]`). Avoid `joinedload` on paginated 1-to-many collections (`selectinload` is preferred; pass `unique=True` if `joinedload` is used on `get`/`first`/`get_list`). Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
 
 ## List Endpoints (`app.core.api.ListQuery`)
 

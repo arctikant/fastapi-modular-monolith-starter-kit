@@ -52,7 +52,7 @@ app/<module>/
   - `dependencies/repositories.py`: define `get_<entity>_repository(db: DBSessionDep)` and `<Entity>RepoDep = Annotated[..., Depends(...)]`.
   - `dependencies/services.py`: define internal `<Entity>ServiceDep` and a `# External` section exposing `<Module>Gateway = Annotated[<Module>GatewayInterface, Depends(get_gateway)]` (see `app/account/dependencies/services.py`).
 - **Gateway & Public Surface (`gateway.py`, `__init__.py`):**
-  - Define `<Module>GatewayInterface(ABC)` + `<Module>Gateway` in `gateway.py` (see `app/account/gateway.py`). Convert ORM models to `*DTO` (`DTO(**model.to_dict())` or `service.get_list(params, DTO)`).
+  - Define `<Module>GatewayInterface(ABC)` + `<Module>Gateway` in `gateway.py` (see `app/account/gateway.py`). Convert ORM models to `*DTO` (`DTO(**model.to_dict())` or `(await service.get_list(params)).to_schema(DTO)`).
   - Export ONLY `router_v1`, `<Module>Gateway`, `*DTO`, domain `BaseEvent` classes, and intentional auth/DI helpers in `app/<module>/__init__.py` (`__all__`). Other modules must import exclusively from `app.<module>`.
 - **Routes & Routers (`routes/v1/`, `routers.py`):**
   - Keep routes thin: validate input via Pydantic, enforce auth/rate-limits/policies via `Depends`, delegate to service, return `Response[T]` or `PaginatedResponse[list[T]]`.

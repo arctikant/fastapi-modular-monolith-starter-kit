@@ -1,6 +1,7 @@
 import pytest
 from faker import Faker
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.functions import count
 
@@ -8,7 +9,7 @@ from app.account.models.user import User, UserStatus
 from app.account.repositories.user import UserRepository
 from app.account.schemas.user import UserCreate, UserUpdate
 from app.account.security import hash_password
-from app.core.db.exceptions import DatabaseException
+from app.core.db import DatabaseIntegrityException
 from tests.factories.user import UserFactory
 
 
@@ -72,9 +73,10 @@ class TestUserRepository:
         assert created.password_hash == password_hash
 
         # Can't create duplicate
-        with pytest.raises(DatabaseException, match='Database error occurred'):
+        with pytest.raises(DatabaseIntegrityException, match='Database integrity error occurred') as exc_info:
             repo.create(user_data)
             await repo.commit()
+        assert isinstance(exc_info.value.__cause__, IntegrityError)
 
         result = await db.execute(select(count()).select_from(User).where(User.email == user_data.email))
         assert result.scalar_one() == 1

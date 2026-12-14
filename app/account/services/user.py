@@ -1,6 +1,4 @@
-from typing import TYPE_CHECKING, Any, TypeVar
-
-from pydantic import BaseModel as BaseSchema
+from typing import TYPE_CHECKING, Any
 
 from app.account.enums import AccountErrorKey, TokenType
 from app.account.events import UserDeleted
@@ -10,13 +8,11 @@ from app.account.repositories.user import UserRepository
 from app.account.schemas.user import UserUpdate, UserUpdateRequest
 from app.account.security import hash_password, verify_password
 from app.core.api import InvalidInput
-from app.core.db import DatabaseException, ListParams, PaginatedResult
+from app.core.db import DatabaseIntegrityException, ListParams, PaginatedResult
 from app.core.services.events import EventsServiceInterface
 
 if TYPE_CHECKING:
     from app.account.services.auth import AuthService
-
-T = TypeVar('T', bound=BaseSchema)
 
 
 class UserService:
@@ -32,8 +28,8 @@ class UserService:
         self._token_repo = token_repo
         self._auth_service = auth_service
 
-    async def get_list(self, params: ListParams, schema: type[T] | None = None) -> PaginatedResult[T]:
-        return await self._user_repo.get_paginated_list(params=params, schema=schema)
+    async def get_list(self, params: ListParams) -> PaginatedResult[User]:
+        return await self._user_repo.get_paginated_list(params=params)
 
     async def get(self, user_id: int) -> User | None:
         return await self._user_repo.get(model_id=user_id)
@@ -88,7 +84,7 @@ class UserService:
         try:
             result = self._user_repo.update(model=user, data=UserUpdate(**update_fields))
             await self._user_repo.commit()
-        except DatabaseException:
+        except DatabaseIntegrityException:
             if user_data.username and not email_updated:
                 raise InvalidInput('Username is already in use', error_key=AccountErrorKey.USERNAME_IN_USE)
             raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)

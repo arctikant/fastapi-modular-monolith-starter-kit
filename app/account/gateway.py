@@ -32,4 +32,4 @@ class AccountGateway(AccountGatewayInterface):
         return UserDTO(**user.to_dict()) if user else None
 
     async def get_user_list(self, params: ListParams) -> PaginatedResult[UserDTO]:
-        return await self._user_service.get_list(params, UserDTO)
+        return (await self._user_service.get_list(params)).to_schema(UserDTO)

@@ -34,7 +34,7 @@ def init_factories(self, db: AsyncSession) -> None:
 
 ## Unit Test Conventions (Refer to `tests/account/unit/`)
 
-- **Repositories (`test_user.py`):** Instantiate `MyRepository(db=db, model=MyModel)` in a fixture. Remember `repo.create(...)` / `repo.update(...)` are synchronous; always `await repo.commit()` before asserting persisted DB state via `db.get(...)` or SQLAlchemy `select(...)`. Expect `DatabaseException` on constraint violations.
+- **Repositories (`test_user.py`):** Instantiate `MyRepository(db=db, model=MyModel)` in a fixture. Remember `repo.create(...)` / `repo.update(...)` are synchronous; always `await repo.commit()` before asserting persisted DB state via `db.get(...)` or SQLAlchemy `select(...)`. Expect `DatabaseIntegrityException` (subclass of `DatabaseException`) on constraint violations.
 - **Services (`test_user.py`):** Construct the service with real repositories (`get_*_repository(db)`) and `Mock` / `AsyncMock` / `MagicMock` for infrastructure ports (`events`, `mail`, `queue`, `storage`). Assert raised domain exceptions AND exact `exc.value.error_key == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value` for core errors).
 
 ## Integration Test Conventions (Refer to `tests/account/integration/routes/v1/test_users.py`)

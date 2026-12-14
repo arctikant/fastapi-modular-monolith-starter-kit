@@ -31,7 +31,7 @@ def upgrade() -> None:
     sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_jobs_tasks'))
     )
     op.create_index(op.f('ix_jobs_tasks_external_id'), 'jobs_tasks', ['external_id'], unique=True)
     op.create_index(op.f('ix_jobs_tasks_status_id'), 'jobs_tasks', ['status_id'], unique=False)

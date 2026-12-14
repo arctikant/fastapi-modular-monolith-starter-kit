@@ -140,9 +140,9 @@ app/
 
 **Key Notes:**
 
-- `app.core.db.BaseModel` — implements general model logic. All custom models should inherit from it (`BaseModel` itself inherits from `sqlalchemy.orm.DeclarativeBase`).
+- `app.core.db.BaseModel` — implements general model logic and binds `NAMING_CONVENTION` to `MetaData` for deterministic Alembic constraint names (`ix`, `uq`, `ck`, `fk`, `pk`). All custom models should inherit from it (`BaseModel` itself inherits from `sqlalchemy.orm.DeclarativeBase`).
 - `app.core.db.SoftDeleteMixin` — implements soft delete functionality. Inherit `SoftDeleteMixin` to add soft delete support to a model.
-- `app.core.db.BaseRepository` — implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) as well as paginated list retrieval (`get_paginated_list`) with sorting, filtering, and search (`search_fields` + `app.core.db.ListParams`) returning `app.core.db.PaginatedResult`. Note that `create()`, `update()`, and `save()` are synchronous staging operations, while `commit()`, `flush()`, and `delete()` are async.
+- `app.core.db.BaseRepository` & `app.core.db.paginate` — `BaseRepository` implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) accepting typed SQLAlchemy `options`, and delegates paginated list retrieval (`get_paginated_list`) to the standalone `app.core.db.paginate` helper (which custom queries can also call directly with `ListParams`, returning `app.core.db.PaginatedResult[Model]`; call `.to_schema(Schema)` at route/gateway boundaries). Note that `create()`, `update()`, and `save()` are synchronous staging operations, while `commit()` (raising `DatabaseIntegrityException` on `IntegrityError` and `DatabaseException` on other errors), `flush()`, and `delete()` are async.
 - `DBSessionDep` from `app.core.deps` should be used to retrieve `sqlalchemy.ext.asyncio.AsyncSession` from the FastAPI DI system.
 - All models must be imported in `app/core/models.py` so Alembic can discover and work with them.
 
@@ -334,7 +334,7 @@ class AccountGateway(AccountGatewayInterface):
         return UserDTO(**user.to_dict()) if user else None
 
     async def get_user_list(self, params: ListParams) -> PaginatedResult[UserDTO]:
-        return await self._user_service.get_list(params, UserDTO)
+        return (await self._user_service.get_list(params)).to_schema(UserDTO)
 ```
 
 Because the Gateway is wired as a FastAPI dependency, FastAPI resolves all underlying service and repository dependencies automatically.

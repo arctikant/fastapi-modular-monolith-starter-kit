@@ -30,7 +30,7 @@ def upgrade() -> None:
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_account_users'))
     )
     op.create_index(op.f('ix_account_users_pending_email'), 'account_users', ['pending_email'], unique=False)
     op.create_index(op.f('ix_account_users_status_id'), 'account_users', ['status_id'], unique=False)
@@ -45,8 +45,8 @@ def upgrade() -> None:
     sa.Column('expires_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.ForeignKeyConstraint(['user_id'], ['account_users.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['user_id'], ['account_users.id'], name=op.f('fk_account_tokens_user_id_account_users')),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_account_tokens'))
     )
     op.create_index(op.f('ix_account_tokens_expires_at'), 'account_tokens', ['expires_at'], unique=False)
     op.create_index(op.f('ix_account_tokens_token'), 'account_tokens', ['token'], unique=True)

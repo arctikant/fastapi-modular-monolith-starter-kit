@@ -35,7 +35,7 @@ def upgrade() -> None:
         sa.Column('expires_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.PrimaryKeyConstraint('id'),
+        sa.PrimaryKeyConstraint('id', name=op.f('pk_files_storage_files')),
     )
     op.create_index('ix_files_storage_files_cleanup', 'files_storage_files', ['status_id', 'expires_at', 'created_at'], unique=False)
     op.create_index(op.f('ix_files_storage_files_expires_at'), 'files_storage_files', ['expires_at'], unique=False)

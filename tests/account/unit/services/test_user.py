@@ -15,7 +15,7 @@ from app.account.security import verify_password
 from app.account.services.auth import AuthService
 from app.account.services.user import UserService
 from app.core.api import InvalidInput
-from app.core.db import ListParams, PaginatedResult, Pagination
+from app.core.db import DatabaseException, ListParams, PaginatedResult, Pagination
 from tests.account.factories.token import TokenFactory
 from tests.factories.user import UserFactory
 
@@ -113,6 +113,15 @@ class TestUserService:
             .where(Token.user_id == users[0].id, Token.type_id == TokenType.REFRESH.value)
         )
         assert remaining_refresh == 0
+
+    async def test_update_propagates_non_integrity_database_exception(
+        self, db: AsyncSession, user_service: UserService
+    ) -> None:
+        user = await UserFactory.create()
+        user_service._user_repo.commit = AsyncMock(side_effect=DatabaseException('connection lost'))
+
+        with pytest.raises(DatabaseException, match='connection lost'):
+            await user_service.update(user, UserUpdateRequest(username='updated_name'))
 
     async def test_update_email_flow(self, db: AsyncSession, user_service: UserService) -> None:
         auth_service = MagicMock(spec=AuthService)

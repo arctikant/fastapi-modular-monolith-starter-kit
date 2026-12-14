@@ -1,16 +1,24 @@
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from faker import Faker
-from sqlalchemy import select
+from sqlalchemy import Table, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.functions import count
 
 from app.account import UserDTO
+from app.account.enums import UserStatus
+from app.account.models.token import Token
 from app.account.models.user import User
 from app.account.schemas.user import UserCreate, UserUpdate
 from app.core.db import (
+    NAMING_CONVENTION,
+    BaseModel,
     BaseRepository,
+    DatabaseException,
+    DatabaseIntegrityException,
     FilterParam,
     ListParams,
     PaginatedResult,
@@ -100,8 +108,8 @@ class TestBaseRepository:
         assert isinstance(retrieved.items[0], User)
 
         # Check schema conversion
-        retrieved = await repo.get_paginated_list(params=params, schema=UserDTO)
-        assert isinstance(retrieved.items[0], UserDTO)
+        converted = (await repo.get_paginated_list(params=params)).to_schema(UserDTO)
+        assert isinstance(converted.items[0], UserDTO)
 
         # Check sorting
         params = ListParams(sort=[SortParam(field='id', order=SortOrder.asc)])  # type: ignore[call-arg]
@@ -290,14 +298,16 @@ class TestBaseRepository:
             stmt = execute_spy.call_args.args[0]
             assert 'LIMIT' in str(stmt)
 
-        joined_user = await repo.first(filters={'id': user1.id}, relations={'joined': ['tokens']})
+        joined_user = await repo.first(
+            filters={'id': user1.id},
+            options=[joinedload(User.tokens)],
+            unique=True,
+        )
         assert joined_user is not None
         assert joined_user.id == user1.id
         assert len(joined_user.tokens) == 2
 
-    async def test_get_paginated_list_with_joined_one_to_many_relations(
-        self, db: AsyncSession, repo: StubRepository
-    ) -> None:
+    async def test_get_paginated_list_with_selectinload_relations(self, db: AsyncSession, repo: StubRepository) -> None:
         user1 = await UserFactory.create()
         user2 = await UserFactory.create()
         await TokenFactory.create_batch_async(3, user=user1)
@@ -308,7 +318,7 @@ class TestBaseRepository:
             page=1,
             per_page=1,
         )
-        page_1 = await repo.get_paginated_list(params=params_page_1, relations={'joined': ['tokens']})
+        page_1 = await repo.get_paginated_list(params=params_page_1, options=[selectinload(User.tokens)])
 
         assert page_1.pagination.total == 2
         assert len(page_1.items) == 1
@@ -320,9 +330,70 @@ class TestBaseRepository:
             page=2,
             per_page=1,
         )
-        page_2 = await repo.get_paginated_list(params=params_page_2, relations={'joined': ['tokens']})
+        page_2 = await repo.get_paginated_list(params=params_page_2, options=[selectinload(User.tokens)])
 
         assert page_2.pagination.total == 2
         assert len(page_2.items) == 1
         assert page_2.items[0].id == user2.id
         assert len(page_2.items[0].tokens) == 2
+
+    async def test_create_respects_omitted_defaults_and_explicit_none(
+        self, db: AsyncSession, repo: StubRepository, faker: Faker
+    ) -> None:
+        user = repo.create(
+            UserCreate(
+                email=faker.email(),
+                username=faker.user_name(),
+                password_hash=faker.password(),
+            )
+        )
+        await repo.commit()
+        await repo.refresh(user)
+
+        assert user.status_id == UserStatus.NOT_VERIFIED.value
+        assert user.pending_email is None
+
+    async def test_update_clears_explicit_none_and_preserves_unset_fields(
+        self, db: AsyncSession, repo: StubRepository
+    ) -> None:
+        user = await UserFactory.create(username='keep_name', pending_email='pending@example.com')
+
+        repo.update(model=user, data=UserUpdate(pending_email=None))
+        await repo.commit()
+
+        updated = await db.get(User, user.id)
+        assert updated is not None
+        assert updated.pending_email is None
+        assert updated.username == 'keep_name'
+
+    async def test_commit_raises_integrity_and_database_exceptions_with_causes(
+        self, db: AsyncSession, repo: StubRepository, faker: Faker
+    ) -> None:
+        user_data = UserCreate(
+            email=faker.email(),
+            username=faker.user_name(),
+            password_hash=faker.password(),
+        )
+        repo.create(user_data)
+        await repo.commit()
+
+        repo.create(user_data)
+        with pytest.raises(DatabaseIntegrityException) as integrity_exc:
+            await repo.commit()
+        assert isinstance(integrity_exc.value, DatabaseException)
+        assert isinstance(integrity_exc.value.__cause__, IntegrityError)
+
+        non_integrity_err = SQLAlchemyError('connection lost')
+        with patch.object(db, 'commit', new=AsyncMock(side_effect=non_integrity_err)):
+            with pytest.raises(DatabaseException) as db_exc:
+                await repo.commit()
+        assert not isinstance(db_exc.value, DatabaseIntegrityException)
+        assert db_exc.value.__cause__ is non_integrity_err
+
+    def test_metadata_naming_convention_and_fk_name(self) -> None:
+        assert BaseModel.metadata.naming_convention == NAMING_CONVENTION
+        table = BaseModel.metadata.tables[Token.__tablename__]
+        assert isinstance(table, Table)
+        assert table.primary_key.name == 'pk_account_tokens'
+        fk_names = {fk.name for fk in table.foreign_key_constraints}
+        assert 'fk_account_tokens_user_id_account_users' in fk_names
