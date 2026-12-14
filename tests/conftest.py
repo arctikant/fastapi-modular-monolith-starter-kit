@@ -1,18 +1,15 @@
 from collections.abc import AsyncGenerator
 
 import pytest
+from asgi_lifespan import LifespanManager
 from faker import Faker
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.account.models.token import Token
-from app.account.models.user import User
 from app.core.configs import app_config
-from app.core.db.session import engine
+from app.core.db.session import async_session, engine
 from app.core.models import BaseModel
-from app.files.models import StorageFile
-from app.jobs.models import Job
 from app.main import app
 
 
@@ -21,32 +18,33 @@ async def db_engine() -> AsyncGenerator[AsyncEngine, None]:
     assert app_config.ENVIRONMENT == 'testing'
 
     async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.drop_all)
         await conn.run_sync(BaseModel.metadata.create_all)
 
-    yield engine
-
-    await engine.dispose()
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.drop_all)
+    try:
+        yield engine
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(BaseModel.metadata.drop_all)
+        await engine.dispose()
 
 
 @pytest.fixture
 async def db(db_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
-    async_session = async_sessionmaker(
-        bind=db_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-        autoflush=False,
-    )
-
-    async with async_session() as session:
-        yield session
-        await session.execute(delete(Token))
-        await session.execute(delete(StorageFile))
-        await session.execute(delete(Job))
-        await session.execute(delete(User))
-        # Add here tables to refresh for each test
-        await session.commit()
+    try:
+        async with async_session() as session:
+            try:
+                yield session
+            finally:
+                await session.rollback()
+    finally:
+        tables = sorted(BaseModel.metadata.tables.values(), key=lambda t: t.fullname)
+        if tables:
+            preparer = db_engine.dialect.identifier_preparer
+            table_names = ', '.join(preparer.format_table(table) for table in tables)
+            async with db_engine.begin() as conn:
+                await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+                await conn.execute(text(f'TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE'))
 
 
 @pytest.fixture(scope='session')
@@ -55,6 +53,9 @@ def faker() -> Faker:
 
 
 @pytest.fixture
-async def client() -> AsyncGenerator[AsyncClient, None]:
-    async with AsyncClient(transport=ASGITransport(app=app), base_url=app_config.app_url) as client:
+async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:  # noqa: ARG001
+    async with (
+        LifespanManager(app) as manager,
+        AsyncClient(transport=ASGITransport(app=manager.app), base_url=app_config.app_url) as client,
+    ):
         yield client

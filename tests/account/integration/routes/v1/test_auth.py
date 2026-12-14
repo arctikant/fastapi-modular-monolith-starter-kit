@@ -2,7 +2,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from cerberus import Validator
 from fastapi import status as http_status
 from freezegun import freeze_time
 from httpx import AsyncClient
@@ -13,8 +12,10 @@ from sqlalchemy.sql.functions import count
 from app.account.config import account_config
 from app.account.enums import AccountErrorKey, UserStatus
 from app.account.models.user import User
+from app.account.schemas.token import TokenGroupResponse
+from app.account.schemas.user import UserResponse
 from app.account.security import verify_password
-from app.core.api import ResponseStatus
+from app.core.api import Response, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -156,31 +157,11 @@ class TestAuthRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'dict',
-                'schema': {
-                    'access_token': {'type': 'string'},
-                    'refresh_token': {
-                        'type': 'dict',
-                        'schema': {
-                            'token': {'type': 'string'},
-                            'expires_at': {
-                                'type': 'string',
-                                'check_with': lambda f, s, e: datetime.strptime(s, '%Y-%m-%dT%H:%M:%S.%fZ'),
-                            },
-                        },
-                    },
-                    'token_type': {'type': 'string'},
-                },
-            },
-        }
-
-        assert Validator(schema).validate(body)
+        parsed = Response[TokenGroupResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.access_token
+        assert parsed.data.token_type == 'bearer'
 
     async def test_user_cant_login_with_wrong_password(self, client: AsyncClient) -> None:
         user = await UserFactory.create()
@@ -215,31 +196,11 @@ class TestAuthRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'dict',
-                'schema': {
-                    'access_token': {'type': 'string'},
-                    'refresh_token': {
-                        'type': 'dict',
-                        'schema': {
-                            'token': {'type': 'string'},
-                            'expires_at': {
-                                'type': 'string',
-                                'check_with': lambda f, s, e: datetime.strptime(s, '%Y-%m-%dT%H:%M:%S.%fZ'),
-                            },
-                        },
-                    },
-                    'token_type': {'type': 'string'},
-                },
-            },
-        }
-
-        assert Validator(schema).validate(body)
+        parsed = Response[TokenGroupResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.access_token
+        assert parsed.data.token_type == 'bearer'
 
     async def test_user_cant_refresh_token_with_wrong_token(self, client: AsyncClient) -> None:
         user = await UserFactory.create()
@@ -308,25 +269,12 @@ class TestAuthRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        assert body['data']['status_id'] == UserStatus.NOT_VERIFIED.value
-
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'dict',
-                'schema': {
-                    'id': {'type': 'integer'},
-                    'username': {'type': 'string'},
-                    'email': {'type': 'string', 'regex': '^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+$'},
-                    'pending_email': {'type': 'string', 'nullable': True, 'required': False},
-                    'status_id': {'type': 'integer'},
-                },
-            },
-        }
-
-        assert Validator(schema).validate(body)
+        parsed = Response[UserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.email == 'username@test.com'
+        assert parsed.data.username == 'username'
+        assert parsed.data.status_id == UserStatus.NOT_VERIFIED.value
 
         result = await db.execute(select(count()).select_from(User).where(User.email == 'username@test.com'))
         assert result.scalar_one() == 1

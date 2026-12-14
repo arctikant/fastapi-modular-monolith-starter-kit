@@ -772,14 +772,14 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 - Fake data generator: [Faker](https://faker.readthedocs.io/en/master)
 - Factories: [Factory Boy](https://factoryboy.readthedocs.io/en/stable)
 - Datetime mocking: [freezegun](https://github.com/spulec/freezegun)
-- Data validation: [Cerberus](https://docs.python-cerberus.org)
+- ASGI lifespan support: [asgi-lifespan](https://github.com/florimondmanca/asgi-lifespan)
 - Tests coverage: [Coverage.py](https://coverage.readthedocs.io/en/stable)
 - Async HTTP client: [HTTPX](https://www.python-httpx.org/)
 
 **Key Notes:**
 
 - `.test.env` overrides `.env` settings for the `testing` environment.
-- Database tables are created once before the test session and dropped once afterward to keep tests fast, so table cleanup is handled in the `db` fixture in `tests/conftest.py`.
+- Database tables are created once before the test session and dropped once afterward to keep tests fast; the `db` fixture in `tests/conftest.py` handles per-test rollback and `TRUNCATE ... RESTART IDENTITY CASCADE` cleanup, while `client` wraps the app with `LifespanManager` so startup/shutdown hooks execute during integration tests.
 - Use the `tests.utils.login_user` helper to authenticate users in integration tests.
 - All model factories must inherit from `tests.factories.async_alchemy_factory.AsyncSQLAlchemyModelFactory`, which extends `factory.alchemy.SQLAlchemyModelFactory` for async SQLAlchemy sessions.
 - Configure `pytest` options in `pyproject.toml`.

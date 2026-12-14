@@ -5,9 +5,10 @@ from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.api import ResponseStatus
+from app.core.api import Response, ResponseStatus
 from app.core.configs import app_config
 from app.jobs.enums import JobErrorKey, JobStatus
+from app.jobs.schemas import JobResponse
 from app.main import app
 from tests.factories.job import JobFactory
 from tests.factories.user import UserFactory
@@ -37,15 +38,13 @@ class TestJobsRouter:
         )
         assert response.status_code == http_status.HTTP_200_OK
 
-        body = response.json()
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        data = body['data']
-        assert data['external_id'] == str(job.external_id)
-        assert data['type_id'] == 1
-        assert data['status_id'] == JobStatus.RUNNING.value
-        assert data['meta'] == {'resource_id': 12, 'total': 20, 'processed': 5}
-        assert 'created_at' in data
-        assert 'updated_at' in data
+        parsed = Response[JobResponse].model_validate(response.json(), extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.external_id == job.external_id
+        assert parsed.data.type_id == 1
+        assert parsed.data.status_id == JobStatus.RUNNING.value
+        assert parsed.data.meta == {'resource_id': 12, 'total': 20, 'processed': 5}
 
     async def test_user_cannot_get_another_users_job(self, client: AsyncClient) -> None:
         user1 = await UserFactory.create()

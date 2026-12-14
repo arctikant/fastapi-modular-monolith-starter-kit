@@ -1,14 +1,14 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from cerberus import Validator
 from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.config import account_config
 from app.account.enums import AccountErrorKey
-from app.core.api import ResponseStatus
+from app.account.schemas.user import UserResponse
+from app.core.api import Response, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -34,8 +34,12 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        assert self._validate_profile_response_structure(body)
+        parsed = Response[UserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.id == user.id
+        assert parsed.data.username == user.username
+        assert parsed.data.email == user.email
 
     async def test_unauthorized_user_cant_get_profile(self, client: AsyncClient):
         response = await client.get(
@@ -60,9 +64,11 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        assert body['data']['username'] == 'new_username'
-        assert self._validate_profile_response_structure(body)
+        parsed = Response[UserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.id == user.id
+        assert parsed.data.username == 'new_username'
 
         await db.refresh(user)
         assert user.username == 'new_username'
@@ -153,9 +159,11 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['data']['email'] == 'current@example.com'
-        assert body['data']['pending_email'] == 'requested@example.com'
-        assert self._validate_profile_response_structure(body)
+        parsed = Response[UserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.email == 'current@example.com'
+        assert parsed.data.pending_email == 'requested@example.com'
 
         await db.refresh(user)
         assert user.email == 'current@example.com'
@@ -186,7 +194,10 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['data']['pending_email'] is None
+        parsed = Response[UserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.pending_email is None
 
         await db.refresh(user)
         assert user.pending_email is None
@@ -218,21 +229,3 @@ class TestProfileRouter:
         limited_body = limited_response.json()
         assert limited_body['error_key'] == AccountErrorKey.VERIFICATION_RATE_LIMITED.value
         assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
-
-    def _validate_profile_response_structure(self, body: dict) -> bool:
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'dict',
-                'schema': {
-                    'id': {'type': 'integer'},
-                    'username': {'type': 'string'},
-                    'email': {'type': 'string'},
-                    'pending_email': {'type': 'string', 'nullable': True, 'required': False},
-                    'status_id': {'type': 'integer'},
-                },
-            },
-        }
-
-        return Validator(schema).validate(body)

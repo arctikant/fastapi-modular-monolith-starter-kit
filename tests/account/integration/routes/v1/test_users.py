@@ -1,5 +1,4 @@
 import pytest
-from cerberus import Validator
 from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy import update
@@ -7,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.enums import AccountErrorKey
 from app.account.models.user import User, UserStatus
-from app.core.api import ResponseStatus
+from app.account.schemas.user import PublicUserResponse
+from app.core.api import PaginatedResponse, Response, ResponseStatus
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -33,24 +33,13 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
+        parsed = Response[PublicUserResponse].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.data.id == users[1].id
+        assert parsed.data.username == users[1].username
         assert 'email' not in body['data']
         assert 'pending_email' not in body['data']
-
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'dict',
-                'schema': {
-                    'id': {'type': 'integer'},
-                    'username': {'type': 'string'},
-                    'status_id': {'type': 'integer'},
-                },
-            },
-        }
-
-        assert Validator(schema).validate(body)
 
     async def test_unauthorized_user_cant_get_user_by_id(self, client: AsyncClient):
         user = await UserFactory.create()
@@ -100,45 +89,17 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        assert len(body['data']) == 2
-        assert body['meta']['pagination']['total'] == 4
-        assert body['meta']['pagination']['page'] == 2
-        assert body['meta']['pagination']['per_page'] == 2
+        parsed = PaginatedResponse[list[PublicUserResponse]].model_validate(body, extra='forbid')
+        assert parsed.code == ResponseStatus.SUCCESS
+        assert parsed.data is not None
+        assert parsed.meta is not None
+        assert len(parsed.data) == 2
+        assert parsed.meta.pagination.total == 4
+        assert parsed.meta.pagination.page == 2
+        assert parsed.meta.pagination.per_page == 2
         for item in body['data']:
             assert 'email' not in item
             assert 'pending_email' not in item
-
-        schema = {
-            'code': {'type': 'integer'},
-            'message': {'type': 'string'},
-            'data': {
-                'type': 'list',
-                'schema': {
-                    'type': 'dict',
-                    'schema': {
-                        'id': {'type': 'integer'},
-                        'username': {'type': 'string'},
-                        'status_id': {'type': 'integer'},
-                    },
-                },
-            },
-            'meta': {
-                'type': 'dict',
-                'schema': {
-                    'pagination': {
-                        'type': 'dict',
-                        'schema': {
-                            'total': {'type': 'integer'},
-                            'page': {'type': 'integer'},
-                            'per_page': {'type': 'integer'},
-                        },
-                    },
-                },
-            },
-        }
-
-        assert Validator(schema).validate(body)
 
     async def test_unauthorized_user_cant_get_list_of_users(self, client: AsyncClient):
         await UserFactory.create()

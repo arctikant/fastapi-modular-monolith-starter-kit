@@ -10,13 +10,14 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.api import ErrorKey, GeneralException
+from app.core.api import ErrorKey, GeneralException, Response, ResponseStatus
 from app.core.configs import app_config
 from app.core.services.storage import PresignedUploadURL, StorageObjectMeta, StorageServiceInterface
 from app.core.services.storage import get_storage_service as core_get_storage_service
 from app.files.enums import FileErrorKey, FileStatus
 from app.files.models import StorageFile
 from app.files.policies import UploadPolicy, register_upload_policy, unregister_upload_policy
+from app.files.schemas import PresignedUploadResponse, StorageFileResponse
 from app.main import app
 from tests.factories.file import StorageFileFactory
 from tests.factories.user import UserFactory
@@ -190,16 +191,18 @@ class TestStorageRouter:
                 },
             )
             assert ok_resp.status_code == http_status.HTTP_200_OK
-            data = ok_resp.json()['data']
-            assert data['upload_url'] == 'http://localhost:9000/temp-upload/key.docx?sig=1'
-            assert data['expires_in'] == 300
-            assert data['headers'] == {
+            parsed = Response[PresignedUploadResponse].model_validate(ok_resp.json(), extra='forbid')
+            assert parsed.code == ResponseStatus.SUCCESS
+            assert parsed.data is not None
+            assert parsed.data.upload_url == 'http://localhost:9000/temp-upload/key.docx?sig=1'
+            assert parsed.data.expires_in == 300
+            assert parsed.data.headers == {
                 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
             }
 
             stored = await db.scalar(select(StorageFile).where(StorageFile.user_id == user.id))
             assert stored is not None
-            assert str(stored.external_id) == data['external_id']
+            assert stored.external_id == parsed.data.external_id
             assert stored.status_id == FileStatus.INIT.value
             assert stored.type_id == IntegrationFileType.DOCUMENT.value
         finally:
@@ -250,9 +253,11 @@ class TestStorageRouter:
                 headers={'Authorization': f'Bearer {owner_tokens["access_token"]}'},
             )
             assert ok_resp.status_code == http_status.HTTP_200_OK
-            payload = ok_resp.json()['data']
-            assert payload['status_id'] == FileStatus.SUCCESS.value
-            assert payload['size_bytes'] == 2048
+            parsed = Response[StorageFileResponse].model_validate(ok_resp.json(), extra='forbid')
+            assert parsed.code == ResponseStatus.SUCCESS
+            assert parsed.data is not None
+            assert parsed.data.status_id == FileStatus.SUCCESS.value
+            assert parsed.data.size_bytes == 2048
         finally:
             app.dependency_overrides.pop(core_get_storage_service, None)
 

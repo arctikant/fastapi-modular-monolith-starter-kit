@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Self
 
-from pydantic import BaseModel, model_serializer
+from pydantic import BaseModel, model_serializer, model_validator
 
 from app.core.db import Pagination
 
@@ -32,10 +32,11 @@ class Response[T](BaseModel):
     message: str | None = None
     data: Annotated[T | None, OmitIfNone()] = None
 
-    def __init__(self, **data: Any) -> None:
-        super().__init__(**data)
+    @model_validator(mode='after')
+    def _set_default_message(self) -> Self:
         if self.message is None:
             self.message = self.code.name.lower().replace('_', ' ')
+        return self
 
     @model_serializer
     def _serialize(self):

@@ -27,7 +27,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 
 | When adding... | Required central updates |
 |---|---|
-| SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/core/models.py`; generate & review Alembic migration; add `delete(Model)` in FK-safe order to `db` fixture teardown in `tests/conftest.py` |
+| SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/core/models.py` (automatically wires Alembic and test DB `TRUNCATE` cleanup); generate & review Alembic migration |
 | Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/core/routers.py` under `router_v1` |
 | Domain module (`app/<mod>/`) | Update `[tool.importlinter]` in `pyproject.toml`: add to core `forbidden_modules` & existing facade `source_modules`, add module facade (`allow_indirect_imports = true`) & `layers` contracts, and keep `forbidden_modules` / core `source_modules` synced on submodule or `app/core/<pkg>` changes |
 | Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/core/listeners.py` |

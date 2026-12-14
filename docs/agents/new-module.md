@@ -68,11 +68,10 @@ app/<module>/
 
 ## End-to-End Wiring Checklist
 
-1. Import every new model in `app/core/models.py`.
+1. Import every new model in `app/core/models.py` (automatically wires Alembic migrations and test DB `TRUNCATE` cleanup).
 2. Generate & inspect migration: `docker compose exec web alembic revision --autogenerate -m "<msg>"`, then apply with `alembic upgrade head`.
-3. Add `await session.execute(delete(Model))` in FK-safe order to the `db` fixture in `tests/conftest.py`.
-4. Include `router_v1` in `app/core/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
-5. If `listeners.py` exists, import it in `app/core/listeners.py`.
-6. If `tasks.py` exists, import it in `app/core/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
-7. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, configure `.sample.env` / `.test.env`, and add the module to `[tool.importlinter]` in `pyproject.toml`.
-8. Add unit tests (`tests/<module>/unit/`) and integration tests (`tests/<module>/integration/`) plus factories, then run `ruff`, `ty`, `lint-imports`, and `pytest`.
+3. Include `router_v1` in `app/core/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
+4. If `listeners.py` exists, import it in `app/core/listeners.py`.
+5. If `tasks.py` exists, import it in `app/core/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
+6. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, configure `.sample.env` / `.test.env`, and add the module to `[tool.importlinter]` in `pyproject.toml`.
+7. Add unit tests (`tests/<module>/unit/`) and integration tests (`tests/<module>/integration/`) plus factories, then run `ruff`, `ty`, `lint-imports`, and `pytest`.
