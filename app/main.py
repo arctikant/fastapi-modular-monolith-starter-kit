@@ -13,6 +13,7 @@ from app.core.configs import app_config
 from app.core.exception_handlers import ExceptionHandlers
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.routers import router_v1
+from app.core.services.storage import close_storage_service
 
 
 # Make necessary actions on app startup and shutdown
@@ -21,9 +22,14 @@ async def lifespan(app_instance: FastAPI):  # noqa: ARG001
     # Initialization and shutdown of ConfigurableRateLimiter with redis backend
     redis_client = redis.from_url(app_config.redis_url)
     ConfigurableRateLimiter.init(redis_client)
-    yield
-    ConfigurableRateLimiter.close()
-    await redis_client.aclose()
+    try:
+        yield
+    finally:
+        ConfigurableRateLimiter.close()
+        try:
+            await close_storage_service()
+        finally:
+            await redis_client.aclose()
 
 
 # Create FastAPI app

@@ -662,6 +662,7 @@ await logger.a_info('Something happened')
 - `StorageServiceInterface` exposes `generate_presigned_put_url`, `generate_presigned_get_url` (with optional attachment filename sanitization), `head_object`, `put_object`, `get_object_bytes`, and `delete_object`.
 - `S3StorageService` separates `S3_ENDPOINT_URL` (used for internal server-to-S3 operations like `head_object`, `put_object`, `get_object_bytes`, `delete_object`) from `S3_PUBLIC_ENDPOINT_URL` (used to sign presigned URLs returned to clients), and supports configurable `S3_ADDRESSING_STYLE` (`path`, `virtual`, or `auto`).
 - On `docker compose up`, `rustfs_init` ensures `S3_TEMP_BUCKET` (`temp-upload`, with a 1-day expiration lifecycle rule) and `S3_MAIN_BUCKET` (`main-storage`) exist.
+- `get_storage_service()` returns a process-wide `S3StorageService` singleton that keeps lazily opened, pooled internal and public aioboto3 clients (pool size `S3_MAX_POOL_CONNECTIONS`). They are closed via `close_storage_service()` on FastAPI app shutdown (lifespan) and on Taskiq `WORKER_SHUTDOWN` (`app/core/services/queue/providers/taskiq/setup.py`).
 
 ## Modules
 

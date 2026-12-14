@@ -21,6 +21,10 @@ class StorageObjectMeta(BaseModel):
 
 
 class StorageServiceInterface(ABC):
+    async def close(self) -> None:
+        """Release pooled resources (connections/clients). Safe to call multiple times."""
+        return None
+
     @abstractmethod
     async def generate_presigned_put_url(
         self,

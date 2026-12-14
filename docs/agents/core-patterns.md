@@ -56,6 +56,6 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 ## Mail, Storage, Logging & Config
 
 - **Mail:** Subclass `BaseTemplate` (`app.core.services.mail`) implementing `_get_dir()` and `_get_name()` (`app/account/emails/templates.py`); inject `MailServiceDep` and call `await mail_service.send(template=..., email_data=EmailData(...))` or `.queue(...)`.
-- **Storage:** Inject `StorageServiceDep` for raw S3 calls (`S3_ENDPOINT_URL` for internal calls, `S3_PUBLIC_ENDPOINT_URL` for presigned client URLs).
+- **Storage:** Inject `StorageServiceDep` (or call `get_storage_service()` in workers) for raw S3 calls (`S3_ENDPOINT_URL` for internal calls, `S3_PUBLIC_ENDPOINT_URL` for presigned client URLs). It is a pooled singleton closed on app/worker shutdown — never instantiate `S3StorageService` or open `session.client(...)` per call.
 - **Logging:** Import `logger` from `app.core.deps`; use `await logger.a_info(...)`, `await logger.a_exception(...)` in async paths.
 - **Config:** Inherit `BaseConfig` (`app.core.configs`), put secret field names in `_default_secrets`, and keep `.sample.env` and `.test.env` in sync.

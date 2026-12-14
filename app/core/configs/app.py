@@ -3,6 +3,7 @@ from typing import Annotated, ClassVar, Literal, Self
 from pydantic import (
     AnyUrl,
     BeforeValidator,
+    Field,
     computed_field,
     model_validator,
 )
@@ -101,6 +102,7 @@ class AppConfig(BaseConfig):
     S3_SECRET_KEY: str = 'rustfsadmin'
     S3_REGION: str = 'us-east-1'
     S3_ADDRESSING_STYLE: Literal['auto', 'virtual', 'path'] = 'path'
+    S3_MAX_POOL_CONNECTIONS: int = Field(default=10, ge=1)
     S3_TEMP_BUCKET: str = 'temp-upload'
     S3_MAIN_BUCKET: str = 'main-storage'
 

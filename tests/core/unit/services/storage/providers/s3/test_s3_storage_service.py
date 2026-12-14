@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -235,3 +236,138 @@ class TestS3StorageService:
         )
         with pytest.raises(ClientError):
             await service.delete_object(bucket='temp-upload', key='forbidden.pdf')
+
+
+class TestS3StorageServicePooling:
+    @staticmethod
+    def _make_service(contexts: list[MagicMock], **kwargs) -> tuple[S3StorageService, MagicMock]:
+        mock_session = MagicMock()
+        mock_session.client = MagicMock(side_effect=contexts)
+        service = S3StorageService(
+            session=mock_session,
+            internal_endpoint_url='http://rustfs:9000',
+            public_endpoint_url='http://localhost:9000',
+            **kwargs,
+        )
+        return service, mock_session
+
+    @staticmethod
+    def _make_client() -> MagicMock:
+        client = MagicMock()
+        client.head_object = AsyncMock(return_value={'ContentLength': 1})
+        client.delete_object = AsyncMock(return_value={})
+        client.generate_presigned_url = AsyncMock(return_value='http://localhost:9000/b/k?sig=1')
+        return client
+
+    async def test_internal_client_is_reused_across_calls(self) -> None:
+        ctx = _make_client_context(self._make_client())
+        service, mock_session = self._make_service([ctx])
+
+        await service.head_object(bucket='b', key='k1')
+        await service.head_object(bucket='b', key='k2')
+        await service.delete_object(bucket='b', key='k3')
+
+        assert mock_session.client.call_count == 1
+        assert mock_session.client.call_args.kwargs['endpoint_url'] == 'http://rustfs:9000'
+
+    async def test_internal_and_public_clients_are_separate(self) -> None:
+        service, mock_session = self._make_service(
+            [_make_client_context(self._make_client()), _make_client_context(self._make_client())]
+        )
+
+        await service.head_object(bucket='b', key='k')
+        await service.generate_presigned_put_url(
+            bucket='b', key='k', content_type='text/plain', content_length=1, expires_in=60
+        )
+        await service.generate_presigned_get_url(bucket='b', key='k', expires_in=60)
+
+        assert mock_session.client.call_count == 2
+        endpoints = {call.kwargs['endpoint_url'] for call in mock_session.client.call_args_list}
+        assert endpoints == {'http://rustfs:9000', 'http://localhost:9000'}
+
+    async def test_close_releases_clients_is_idempotent_and_allows_reopen(self) -> None:
+        first_ctx = _make_client_context(self._make_client())
+        second_ctx = _make_client_context(self._make_client())
+        service, mock_session = self._make_service([first_ctx, second_ctx])
+
+        await service.head_object(bucket='b', key='k')
+        await service.close()
+        first_ctx.__aexit__.assert_awaited_once()
+
+        await service.close()
+        first_ctx.__aexit__.assert_awaited_once()
+
+        await service.head_object(bucket='b', key='k')
+        assert mock_session.client.call_count == 2
+
+    async def test_close_without_open_clients_is_noop(self) -> None:
+        service, mock_session = self._make_service([])
+
+        await service.close()
+
+        mock_session.client.assert_not_called()
+
+    async def test_max_pool_connections_is_applied_to_client_config(self) -> None:
+        service, mock_session = self._make_service([_make_client_context(self._make_client())], max_pool_connections=25)
+
+        await service.head_object(bucket='b', key='k')
+
+        assert mock_session.client.call_args.kwargs['config'].max_pool_connections == 25
+
+    def test_get_storage_service_returns_singleton(self) -> None:
+        from app.core.services.storage import get_storage_service
+
+        assert get_storage_service() is get_storage_service()
+
+    async def test_concurrent_cold_start_opens_single_client(self) -> None:
+        client = self._make_client()
+        ctx = _make_client_context(client)
+
+        async def delayed_enter(*_args: object) -> MagicMock:
+            await asyncio.sleep(0)
+            return client
+
+        ctx.__aenter__ = AsyncMock(side_effect=delayed_enter)
+        service, mock_session = self._make_service([ctx])
+
+        await asyncio.gather(
+            service.head_object(bucket='b', key='k1'),
+            service.head_object(bucket='b', key='k2'),
+            service.delete_object(bucket='b', key='k3'),
+        )
+
+        assert mock_session.client.call_count == 1
+
+    async def test_close_waits_for_inflight_client_open_and_closes_it(self) -> None:
+        first_client = self._make_client()
+        first_ctx = _make_client_context(first_client)
+        second_ctx = _make_client_context(self._make_client())
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_enter(*_args: object) -> MagicMock:
+            entered.set()
+            await release.wait()
+            return first_client
+
+        first_ctx.__aenter__ = AsyncMock(side_effect=slow_enter)
+        service, mock_session = self._make_service([first_ctx, second_ctx])
+
+        head_task = asyncio.create_task(service.head_object(bucket='b', key='k1'))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+
+        close_task = asyncio.create_task(service.close())
+        await asyncio.sleep(0)
+        assert first_ctx.__aexit__.await_count == 0
+
+        release.set()
+        await asyncio.gather(head_task, close_task)
+
+        first_ctx.__aexit__.assert_awaited_once()
+        await service.head_object(bucket='b', key='k2')
+        assert mock_session.client.call_count == 2
+
+    @pytest.mark.parametrize('pool_size', [0, -1])
+    def test_invalid_max_pool_connections_raises(self, pool_size: int) -> None:
+        with pytest.raises(ValueError, match='max_pool_connections must be >= 1'):
+            S3StorageService(session=MagicMock(), max_pool_connections=pool_size)

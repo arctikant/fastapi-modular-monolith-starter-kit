@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import AsyncExitStack
 from typing import Any, Literal
 
 import aioboto3
@@ -11,6 +13,8 @@ from app.core.services.storage.base_service import (
     StorageObjectMeta,
     StorageServiceInterface,
 )
+
+ClientKind = Literal['internal', 'public']
 
 
 def _is_not_found_error(exc: ClientError) -> bool:
@@ -27,7 +31,11 @@ def _sanitize_download_filename(download_filename: str) -> str:
 
 
 class S3StorageService(StorageServiceInterface):
-    """S3-compatible object storage adapter backed by aioboto3."""
+    """S3-compatible object storage adapter backed by aioboto3.
+
+    Internal and public clients are opened lazily on first use, reused across calls (pooled connections),
+    and released via ``close()``. Clients are bound to the event loop they were opened on.
+    """
 
     def __init__(
         self,
@@ -35,6 +43,7 @@ class S3StorageService(StorageServiceInterface):
         internal_endpoint_url: str | None = None,
         public_endpoint_url: str | None = None,
         addressing_style: Literal['auto', 'virtual', 'path'] | None = None,
+        max_pool_connections: int | None = None,
     ) -> None:
         self._session = session
         self._internal_endpoint_url = (
@@ -44,10 +53,68 @@ class S3StorageService(StorageServiceInterface):
             public_endpoint_url if public_endpoint_url is not None else (app_config.S3_PUBLIC_ENDPOINT_URL or None)
         )
         resolved_addressing_style = addressing_style if addressing_style is not None else app_config.S3_ADDRESSING_STYLE
+        resolved_pool_size = (
+            max_pool_connections if max_pool_connections is not None else app_config.S3_MAX_POOL_CONNECTIONS
+        )
+        if resolved_pool_size < 1:
+            raise ValueError('max_pool_connections must be >= 1')
         self._client_config = Config(
             signature_version='s3v4',
             s3={'addressing_style': resolved_addressing_style},
+            max_pool_connections=resolved_pool_size,
         )
+
+        self._clients: dict[ClientKind, Any] = {}
+        self._exit_stack: AsyncExitStack | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock: asyncio.Lock | None = None
+
+    async def _get_client(self, kind: ClientKind) -> Any:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop or self._lock is None:
+            # Clients belong to another (possibly closed) event loop: drop references without closing them.
+            self._clients = {}
+            self._exit_stack = None
+            self._lock = asyncio.Lock()
+            self._loop = loop
+
+        client = self._clients.get(kind)
+        if client is not None:
+            return client
+
+        lock = self._lock
+        async with lock:
+            client = self._clients.get(kind)
+            if client is not None:
+                return client
+
+            if self._exit_stack is None:
+                self._exit_stack = AsyncExitStack()
+            endpoint_url = self._internal_endpoint_url if kind == 'internal' else self._public_endpoint_url
+            client = await self._exit_stack.enter_async_context(
+                self._session.client('s3', endpoint_url=endpoint_url, config=self._client_config)
+            )
+            self._clients[kind] = client
+
+            return client
+
+    async def close(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop or self._lock is None:
+            self._clients = {}
+            self._exit_stack = None
+            self._loop = None
+            self._lock = None
+            return
+
+        async with self._lock:
+            if self._loop is not loop:
+                return
+            stack = self._exit_stack
+            self._clients = {}
+            self._exit_stack = None
+            if stack is not None:
+                await stack.aclose()
 
     async def generate_presigned_put_url(
         self,
@@ -58,21 +125,17 @@ class S3StorageService(StorageServiceInterface):
         content_length: int,
         expires_in: int,
     ) -> PresignedUploadURL:
-        async with self._session.client(
-            's3',
-            endpoint_url=self._public_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            upload_url = await client.generate_presigned_url(
-                'put_object',
-                Params={
-                    'Bucket': bucket,
-                    'Key': key,
-                    'ContentType': content_type,
-                    'ContentLength': content_length,
-                },
-                ExpiresIn=expires_in,
-            )
+        client = await self._get_client('public')
+        upload_url = await client.generate_presigned_url(
+            'put_object',
+            Params={
+                'Bucket': bucket,
+                'Key': key,
+                'ContentType': content_type,
+                'ContentLength': content_length,
+            },
+            ExpiresIn=expires_in,
+        )
 
         return PresignedUploadURL(
             upload_url=upload_url,
@@ -96,16 +159,12 @@ class S3StorageService(StorageServiceInterface):
             safe_name = _sanitize_download_filename(download_filename)
             params['ResponseContentDisposition'] = f'attachment; filename="{safe_name}"'
 
-        async with self._session.client(
-            's3',
-            endpoint_url=self._public_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            download_url = await client.generate_presigned_url(
-                'get_object',
-                Params=params,
-                ExpiresIn=expires_in,
-            )
+        client = await self._get_client('public')
+        download_url = await client.generate_presigned_url(
+            'get_object',
+            Params=params,
+            ExpiresIn=expires_in,
+        )
 
         return PresignedDownloadURL(
             download_url=download_url,
@@ -113,17 +172,13 @@ class S3StorageService(StorageServiceInterface):
         )
 
     async def head_object(self, *, bucket: str, key: str) -> StorageObjectMeta | None:
-        async with self._session.client(
-            's3',
-            endpoint_url=self._internal_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            try:
-                response = await client.head_object(Bucket=bucket, Key=key)
-            except ClientError as exc:
-                if _is_not_found_error(exc):
-                    return None
-                raise
+        client = await self._get_client('internal')
+        try:
+            response = await client.head_object(Bucket=bucket, Key=key)
+        except ClientError as exc:
+            if _is_not_found_error(exc):
+                return None
+            raise
 
         return StorageObjectMeta(
             content_length=int(response['ContentLength']),
@@ -139,37 +194,25 @@ class S3StorageService(StorageServiceInterface):
         body: bytes,
         content_type: str,
     ) -> None:
-        async with self._session.client(
-            's3',
-            endpoint_url=self._internal_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            await client.put_object(
-                Bucket=bucket,
-                Key=key,
-                Body=body,
-                ContentType=content_type,
-            )
+        client = await self._get_client('internal')
+        await client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=body,
+            ContentType=content_type,
+        )
 
     async def get_object_bytes(self, *, bucket: str, key: str) -> bytes:
-        async with self._session.client(
-            's3',
-            endpoint_url=self._internal_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            response = await client.get_object(Bucket=bucket, Key=key)
-            async with response['Body'] as stream:
-                return await stream.read()
+        client = await self._get_client('internal')
+        response = await client.get_object(Bucket=bucket, Key=key)
+        async with response['Body'] as stream:
+            return await stream.read()
 
     async def delete_object(self, *, bucket: str, key: str) -> None:
-        async with self._session.client(
-            's3',
-            endpoint_url=self._internal_endpoint_url,
-            config=self._client_config,
-        ) as client:
-            try:
-                await client.delete_object(Bucket=bucket, Key=key)
-            except ClientError as exc:
-                if _is_not_found_error(exc):
-                    return
-                raise
+        client = await self._get_client('internal')
+        try:
+            await client.delete_object(Bucket=bucket, Key=key)
+        except ClientError as exc:
+            if _is_not_found_error(exc):
+                return
+            raise
