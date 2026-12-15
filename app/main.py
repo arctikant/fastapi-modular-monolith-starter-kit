@@ -10,18 +10,23 @@ from starlette.middleware.cors import CORSMiddleware
 from app.core import listeners  # noqa: F401
 from app.core.api import ConfigurableRateLimiter
 from app.core.configs import app_config
+from app.core.db.session import engine
 from app.core.exception_handlers import ExceptionHandlers
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.routers import router_v1
 from app.core.services.cache import close_cache_service, init_cache_service
+from app.core.services.queue import close_queue_service, init_queue_service
 from app.core.services.storage import close_storage_service
 
 
 # Make necessary actions on app startup and shutdown
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):  # noqa: ARG001
-    # Initialization and shutdown of Redis-backed services (rate limiter & cache)
+    # Initialization and shutdown of core services (DB pool, Redis-backed services, storage & queue)
     async with AsyncExitStack() as stack:
+        if app_config.ENVIRONMENT != 'testing':
+            stack.push_async_callback(engine.dispose)
+
         redis_client = redis.from_url(
             app_config.redis_url,
             socket_connect_timeout=app_config.REDIS_SOCKET_TIMEOUT,
@@ -35,6 +40,9 @@ async def lifespan(app_instance: FastAPI):  # noqa: ARG001
 
         ConfigurableRateLimiter.init(redis_client)
         stack.callback(ConfigurableRateLimiter.close)
+
+        stack.push_async_callback(close_queue_service)
+        await init_queue_service()
 
         yield
 

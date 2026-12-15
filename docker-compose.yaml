@@ -11,6 +11,9 @@ services:
       - HOST=${HOST}
       - PORT=${PORT}
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+    depends_on:
+      redis:
+        condition: service_healthy
     volumes:
       - .:/app
     networks:
@@ -37,19 +40,31 @@ services:
     command: redis-server --save 60 1 --loglevel warning
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks:
       - app-network
 
   queue_worker:
     image: app:latest
+    depends_on:
+      redis:
+        condition: service_healthy
     volumes:
       - .:/app
-    command: taskiq worker app.core.services.queue.providers.taskiq.setup:broker app.core.tasks
+    stop_grace_period: 30s
+    command: taskiq worker --max-async-tasks 15 --wait-tasks-timeout 20 app.core.services.queue.providers.taskiq.setup:broker app.core.tasks
     networks:
       - app-network
 
   queue_scheduler:
     image: app:latest
+    depends_on:
+      redis:
+        condition: service_healthy
     volumes:
       - .:/app
     command: taskiq scheduler app.core.services.queue.providers.taskiq.setup:scheduler app.core.tasks

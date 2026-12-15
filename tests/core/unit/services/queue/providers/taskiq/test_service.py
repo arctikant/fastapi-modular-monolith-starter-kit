@@ -14,7 +14,7 @@ class TestTask(BaseTask):
         pass
 
 
-class TestCeleryQueueService:
+class TestTaskiqQueueService:
     # Fixture
 
     @pytest.fixture

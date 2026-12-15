@@ -518,8 +518,10 @@ async def index(cache_service: CacheServiceDep) -> Response:
 **Key Notes:**
 
 - Use the `@queued` decorator from `app.core.deps` to register a queue task.
-- Each task must subclass `app.core.services.queue.BaseTask`, define a `__task_name__` attribute, and implement `run(...)`.
+- Each task must subclass `app.core.services.queue.BaseTask`, define a `__task_name__` attribute, and implement `run(...)`; `@queued` instantiates a fresh task instance per execution so instance state is never shared across runs.
+- Non-testing environments use `RedisStreamBroker` (`consumer_id='0'`, `xread_count=1`, `idle_timeout=300_000` for at-least-once delivery — keep tasks idempotent — and bounded `maxlen=10_000`) with a `JSONSerializer`-backed `RedisAsyncResultBackend` (`result_ex_time=3600`); `testing` uses `InMemoryBroker`.
 - Periodic/scheduled tasks can define `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '...'}]` on a `BaseTask` subclass; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
+- Broker startup/shutdown (`init_queue_service()` / `close_queue_service()`) is wired into FastAPI `lifespan` alongside non-testing DB engine disposal (`engine.dispose()`), while Taskiq `WORKER_SHUTDOWN` logs and continues past individual cleanup errors (cache, storage, `engine.dispose()`) so broker and result-backend pools still disconnect.
 - Use `QueueServiceDep` from `app.core.deps` to inject an `app.core.services.queue.QueueServiceInterface` instance via FastAPI DI.
 - Place module tasks in `tasks.py` and import them in `app/core/tasks.py` so workers and the scheduler discover them.
 

@@ -36,9 +36,10 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 
 ## Queue Tasks & Cron Scheduling
 
+- **Broker & isolation:** Non-testing environments use `RedisStreamBroker` (`consumer_id='0'`, `xread_count=1`, `idle_timeout=300_000`, `maxlen=10_000`; at-least-once delivery — tasks should be idempotent) with a `JSONSerializer`-backed `RedisAsyncResultBackend` (`result_ex_time=3600`); `testing` uses `InMemoryBroker`. `@queued` creates a fresh `BaseTask` instance per execution.
 - **Define task:** Subclass `BaseTask` (`app.core.services.queue`), decorate with `@queued`, set `__task_name__ = '<mod>.<action>'`, and implement `async def run(self, ...)`. For cron schedules, add `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '0 3 * * *'}]` (see `app/files/tasks.py`).
 - **Register & enqueue:** Import the module's `tasks` in `app/core/tasks.py`. Push tasks via `QueueServiceDep` (`await queue_service.push(task=MyTask, data={...})`).
-- **Worker DI rule:** Taskiq workers cannot use FastAPI `Depends`. Always construct sessions with `async_session()` and services with `build_*_service(session)` helpers (e.g., `build_job_service`, `build_file_service`).
+- **Lifecycle & worker DI rule:** FastAPI `lifespan` registers `close_queue_service()` before `init_queue_service()` (`app.core.services.queue`) and `engine.dispose()` outside `testing`, while Taskiq `WORKER_SHUTDOWN` logs and continues past individual cleanup failures (cache, storage, `engine.dispose()`) so broker/result-backend pools still disconnect. Taskiq workers cannot use FastAPI `Depends` — construct sessions with `async_session()` and services with `build_*_service(session)`.
 
 ## Persistent Background Jobs (`app.jobs`)
 
