@@ -29,7 +29,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 - **Auth & Account Module** — Complete JWT authentication, DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
 - **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/jobs/`) and a status polling API.
 - **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/files/`), and scheduled cleanup.
-- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`aiocache`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and standardized API responses/exceptions.
+- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and standardized API responses/exceptions.
 - **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff`, `ty`, and `import-linter`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
 
 ## Table of Contents
@@ -98,7 +98,7 @@ app/
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
 │   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, queue, storage)
-│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, @cached, @queued, @listener, etc.)
+│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, CacheServiceDep, @queued, @listener, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── listeners.py             # Central import point for module event listeners
 │   ├── middlewares.py           # Request logging middleware
@@ -455,26 +455,44 @@ async def index(events_service: EventsServiceDep) -> Response:
 
 **Used:**
 
-- Async caching tool: [aiocache](https://github.com/aio-libs/aiocache)
+- Async Redis client: [redis-py (`redis.asyncio`)](https://redis.readthedocs.io)
+- Serialization: `pydantic_core` JSON (`to_json` / `from_json`, supporting Pydantic models, `UUID`, `datetime`, `Decimal`, `Enum`, dataclasses, and primitives)
 - Storage provider: [Redis](https://redis.io)
 
 **Key Notes:**
 
-- Use the `@cached` decorator from `app.core.deps` to cache path operation functions.
-- Use `CacheServiceDep` from `app.core.deps` to inject an `app.core.services.cache.CacheServiceInterface` instance via FastAPI DI.
+- `RedisCacheService` shares the application's `redis.asyncio` client wired in `app/main.py` lifespan (`init_cache_service` / `close_cache_service`) and lazily opens a loop-scoped client when called from background workers or scripts.
+- Controlled by `CACHE_ENABLED` (disabled in `.test.env`), `CACHE_KEY_PREFIX` (defaults to `cache`), and `REDIS_SOCKET_TIMEOUT`; fails open with structured warnings on Redis connectivity or deserialization errors.
+- Use `CacheServiceDep` from `app.core.deps` to inject `CacheServiceInterface` (`get`, `set`, `get_or_set`, `delete`, `delete_by_prefix`, `exists`) into services or routes, or call `get_cache_service()` from `app.core.services.cache` in Taskiq workers and standalone scripts.
+- `get` and `get_or_set` support an optional `model` (`type[BaseModel]`) for typed Pydantic JSON rehydration (`model_validate_json`), failing open on schema drift; `delete_by_prefix` scans with glob-escaped prefixes and removes keys via non-blocking `UNLINK`.
 
-Caching a path operation function:
+Cache-aside reads and explicit invalidation in a service:
 
 ```python
-from app.core.deps import cached
+from app.core.services.cache import CacheServiceInterface
 
-@router.get('/items/{item_id}')
-@cached(ttl=60, key_builder=lambda f, *args, **kwargs: f"item:{kwargs['item_id']}")
-async def get(item_id: int):
-    ...
+
+class CatalogService:
+    def __init__(self, product_repo: ProductRepository, cache: CacheServiceInterface) -> None:
+        self._product_repo = product_repo
+        self._cache = cache
+
+    async def get_product(self, product_id: int) -> ProductDTO | None:
+        return await self._cache.get_or_set(
+            key=f'catalog:product:{product_id}',
+            ttl=300,
+            factory=lambda: self._load_product(product_id),
+            model=ProductDTO,
+        )
+
+    async def update_product(self, product_id: int, data: ProductUpdate) -> Product:
+        ...
+        await self._product_repo.commit()
+        await self._cache.delete(f'catalog:product:{product_id}')
+        return product
 ```
 
-Caching arbitrary data via `CacheServiceDep`:
+Direct cache operations via `CacheServiceDep` (or `get_cache_service()` in workers):
 
 ```python
 from app.core.deps import CacheServiceDep
@@ -482,11 +500,11 @@ from app.core.deps import CacheServiceDep
 @router.get('/')
 async def index(cache_service: CacheServiceDep) -> Response:
     ...
-    await cache_service.set(key='key', value='value', ttl=60)
-    ...
-    await cache_service.get('key')
-    ...
-    await cache_service.delete('key')
+    await cache_service.set(key='items:1', value={'name': 'Widget'}, ttl=60)
+    await cache_service.get('items:1')
+    await cache_service.exists('items:1')
+    await cache_service.delete('items:1')
+    await cache_service.delete_by_prefix('items:')
 ```
 
 ### Queue service

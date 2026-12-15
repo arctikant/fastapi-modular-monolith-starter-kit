@@ -20,7 +20,7 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 ## Rate Limiting & Caching
 
 - **Rate limiter:** Attach `Depends(ConfigurableRateLimiter(times=..., seconds=...))` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`). Keys on `request.client.host`, HTTP method, and matched route template (ignoring raw `X-Forwarded-For`), so deployments behind a reverse proxy must configure `FORWARDED_ALLOW_IPS` for Uvicorn.
-- **Caching:** Decorate path operations with `@cached(ttl=60, key_builder=...)` or inject `CacheServiceDep` (`await cache.get(key)`, `await cache.set(key, value, ttl=...)`, `await cache.delete(key)`).
+- **Caching:** Inject `CacheServiceDep` (`get(key, default=None, model=...)`, `set(key, value, ttl=...)`, `get_or_set(key, ttl=..., factory=..., model=...)`, `delete(key)`, `delete_by_prefix(prefix)`, `exists(key)`) into services/routes, or call `get_cache_service()` from `app.core.services.cache` in Taskiq workers/scripts. Controlled by `CACHE_ENABLED` (disabled in `.test.env`) and `CACHE_KEY_PREFIX`.
 
 ## Exceptions & Error Keys (`app.core.api`)
 

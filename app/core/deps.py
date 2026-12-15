@@ -4,11 +4,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.session import get_session
-from app.core.services.cache import (
-    CacheServiceInterface,
-    get_cache_service,
-    get_cached_decorator,
-)
+from app.core.services.cache import CacheServiceInterface, get_cache_service
 from app.core.services.events import (
     EventsServiceInterface,
     get_events_service,
@@ -35,6 +31,5 @@ StorageServiceDep = Annotated[StorageServiceInterface, Depends(get_storage_servi
 
 # Decorators
 
-cached = get_cached_decorator()
 queued = get_queued_decorator()
 listener = get_listener_decorator()

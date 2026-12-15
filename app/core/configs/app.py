@@ -62,6 +62,10 @@ class AppConfig(BaseConfig):
 
     REDIS_HOST: str = ''
     REDIS_PORT: int = 6379
+    REDIS_SOCKET_TIMEOUT: float = Field(default=2.0, gt=0)
+
+    CACHE_ENABLED: bool = True
+    CACHE_KEY_PREFIX: str = 'cache'
 
     @computed_field  # type: ignore[misc]
     @property

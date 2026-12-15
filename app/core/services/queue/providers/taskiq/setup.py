@@ -1,8 +1,11 @@
+from contextlib import AsyncExitStack
+
 from taskiq import AsyncBroker, InMemoryBroker, TaskiqEvents, TaskiqScheduler, TaskiqState
 from taskiq.schedule_sources import LabelScheduleSource
 from taskiq_redis import ListQueueBroker, RedisAsyncResultBackend
 
 from app.core.configs import app_config
+from app.core.services.cache import close_cache_service
 from app.core.services.storage import close_storage_service
 
 broker: AsyncBroker
@@ -21,5 +24,7 @@ scheduler = TaskiqScheduler(
 
 
 @broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
-async def _close_storage_on_worker_shutdown(state: TaskiqState) -> None:  # noqa: ARG001
-    await close_storage_service()
+async def _close_services_on_worker_shutdown(state: TaskiqState) -> None:  # noqa: ARG001
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(close_storage_service)
+        stack.push_async_callback(close_cache_service)

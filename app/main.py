@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import redis.asyncio as redis
 from fastapi import FastAPI
@@ -13,23 +13,30 @@ from app.core.configs import app_config
 from app.core.exception_handlers import ExceptionHandlers
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.routers import router_v1
+from app.core.services.cache import close_cache_service, init_cache_service
 from app.core.services.storage import close_storage_service
 
 
 # Make necessary actions on app startup and shutdown
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):  # noqa: ARG001
-    # Initialization and shutdown of ConfigurableRateLimiter with redis backend
-    redis_client = redis.from_url(app_config.redis_url)
-    ConfigurableRateLimiter.init(redis_client)
-    try:
+    # Initialization and shutdown of Redis-backed services (rate limiter & cache)
+    async with AsyncExitStack() as stack:
+        redis_client = redis.from_url(
+            app_config.redis_url,
+            socket_connect_timeout=app_config.REDIS_SOCKET_TIMEOUT,
+            socket_timeout=app_config.REDIS_SOCKET_TIMEOUT,
+        )
+        stack.push_async_callback(redis_client.aclose)
+        stack.push_async_callback(close_storage_service)
+
+        init_cache_service(redis_client)
+        stack.push_async_callback(close_cache_service)
+
+        ConfigurableRateLimiter.init(redis_client)
+        stack.callback(ConfigurableRateLimiter.close)
+
         yield
-    finally:
-        ConfigurableRateLimiter.close()
-        try:
-            await close_storage_service()
-        finally:
-            await redis_client.aclose()
 
 
 # Create FastAPI app
