@@ -14,7 +14,7 @@ app/<module>/
 ├── gateway.py                   # <Module>GatewayInterface(ABC) + <Module>Gateway implementation
 ├── listeners.py                 # Optional @listener(...) handlers subscribed to other modules' events
 ├── routers.py                   # Aggregates versioned route files into router_v1
-├── tasks.py                     # Optional @queued BaseTask workers/cron tasks
+├── tasks.py                     # Optional @broker.task workers/cron tasks
 ├── dependencies/
 │   ├── __init__.py
 │   ├── repositories.py          # *RepoDep Annotated aliases using DBSessionDep
@@ -42,9 +42,10 @@ app/<module>/
   - Use `Model.select_not_deleted()` instead of `select(Model)` in custom queries on `SoftDeleteMixin` models.
   - Keep repositories free of password hashing, authentication checks, and business decisions, and avoid calling `commit()` inside them; let services control transactions across repositories (and offload CPU-bound password hashing in services via async `hash_password`/`verify_password`).
 - **Services (`services/`):**
-  - Constructor-inject repositories and core interfaces (`EventsServiceInterface`, `MailServiceInterface`, `QueueServiceInterface`, etc.) — see `app/account/services/user.py`.
+  - Constructor-inject repositories and core interfaces (`EventsServiceInterface`, `MailServiceInterface`, `StorageServiceInterface`, etc.) — see `app/account/services/user.py`.
   - Never accept raw HTTP `Request` objects or raise raw `HTTPException`; raise `GeneralException` subclasses (`app.core.api`) with a module-owned `<Module>ErrorKey(StrEnum)` (or core `ErrorKey` for shared errors).
   - Stage writes via synchronous `repo.create(...)` / `repo.update(...)` / `repo.save(...)`, finish with `await repo.commit()`, then dispatch domain events via `self._events.dispatch(...)`.
+  - Services must never import `tasks.py` (enforced by `import-linter`). Trigger background tasks from `routes`, from `listeners.py` reacting to a `BaseEvent`, or via Dependency Inversion (pass an `enqueue` callable/`Protocol` from routes/composition root; keep `deps.py` free of `tasks` imports when `tasks.py` imports `build_*_service` from `deps.py`).
 - **Policies (`policies/`):**
   - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (`ActiveUserDep` inside `app/account/`, plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.core.api`).
   - Attach to routes with `dependencies=[Depends(can_...)]` or await directly inside service methods.
@@ -62,8 +63,8 @@ app/<module>/
 
 - **Core isolation:** Add `"app.<mod>"` to `forbidden_modules` in `"Core infrastructure must not import domain modules"`, and add any new shared `app.core.<pkg>` subpackage to its `source_modules` (keeping `app.core.{routers,listeners,tasks}` and `app.main` separate).
 - **Facade enforcement (`forbidden`, NOT `independence`):** Add `"app.<mod>"` to `source_modules` of existing module facade contracts, and add a new facade `forbidden` contract with `allow_indirect_imports = true` listing `app.<mod>.*` internals in `forbidden_modules` (so cross-module callers can only import `app/<mod>/__init__.py`). Use `independence` only between modules with zero coupling (not even via public facades).
-- **Central wiring exception:** Do not list `app.<mod>.listeners` or `app.<mod>.tasks` in a facade contract whose `source_modules` include `app.core.listeners` or `app.core.tasks` (those central wiring files intentionally import them).
-- **Keep submodule lists synced & add `layers`:** Whenever you add or remove an internal file/subpackage (e.g., `policies/`, `exceptions.py`), update the module's `forbidden_modules` in `pyproject.toml` immediately, and define a `layers` contract (`routes -> services -> repositories -> models`) for every domain module.
+- **Central wiring isolation:** Keep `app.core.listeners` and `app.core.tasks` out of facade `source_modules` so module `listeners` and `tasks` (when present) can be listed in `forbidden_modules` and stay private to the module.
+- **Keep submodule lists synced & add `layers`:** Whenever you add or remove an internal file/subpackage (e.g., `policies/`, `exceptions.py`), update the module's `forbidden_modules` in `pyproject.toml` immediately, and define a `layers` contract (`containers = ["app.<mod>"]`, `layers = ["routes | (listeners)", "(tasks)", "services", "repositories", "models"]`) for every domain module.
 - **No silent contract bypasses:** Never silence a broken `import-linter` contract by adding `ignore_imports` or weakening `forbidden_modules` without explicit user approval.
 
 ## End-to-End Wiring Checklist

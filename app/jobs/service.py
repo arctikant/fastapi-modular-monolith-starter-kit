@@ -1,12 +1,10 @@
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
 from app.core.api import NotFoundException
-from app.core.services.queue.base_service import QueueServiceInterface
-from app.core.services.queue.base_task import BaseTask
 from app.jobs.enums import JobErrorKey, JobStatus
 from app.jobs.models import Job
 from app.jobs.repository import JobRepository
@@ -14,13 +12,8 @@ from app.jobs.schemas import JobCreate
 
 
 class JobService:
-    def __init__(
-        self,
-        job_repo: JobRepository,
-        queue_service: QueueServiceInterface | None = None,
-    ) -> None:
+    def __init__(self, job_repo: JobRepository) -> None:
         self._job_repo = job_repo
-        self._queue_service = queue_service
 
     async def create_job(
         self,
@@ -44,24 +37,17 @@ class JobService:
         self,
         user_id: int,
         type_id: int,
-        task: type[BaseTask],
+        enqueue: Callable[[int], Awaitable[Any]],
         meta: dict[str, Any] | None = None,
-        task_data: dict[str, Any] | None = None,
     ) -> Job:
         """Create a PENDING job and enqueue its background task, marking FAILED on enqueue errors."""
-        if self._queue_service is None:
-            raise RuntimeError('Queue service is required to start background jobs.')
-
         job = await self.create_job(
             user_id=user_id,
             type_id=type_id,
             meta=meta,
         )
         try:
-            await self._queue_service.push(
-                task=task,
-                data={**(task_data or {}), 'job_id': job.id},
-            )
+            await enqueue(job.id)
         except Exception:
             await self.mark_failed(
                 job.id,

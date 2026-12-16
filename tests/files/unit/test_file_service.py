@@ -24,7 +24,7 @@ from app.files.policies import UploadPolicy, register_upload_policy, unregister_
 from app.files.repository import FileRepository
 from app.files.schemas import PresignedUploadRequest
 from app.files.service import FileService
-from app.files.tasks import CleanupExpiredFilesTask
+from app.files.tasks import cleanup_expired_files
 from tests.factories.file import StorageFileFactory
 from tests.factories.user import UserFactory
 
@@ -529,7 +529,9 @@ class TestFileService:
         built = build_file_service(db)
         assert isinstance(built, FileService)
 
-        task = CleanupExpiredFilesTask()
+        assert cleanup_expired_files.task_name == 'files.cleanup_expired_files'
+        assert cleanup_expired_files.labels['schedule'] == [{'cron': '0 3 * * *'}]
+
         mock_session = AsyncMock()
         session_ctx = MagicMock()
         session_ctx.__aenter__ = AsyncMock(return_value=mock_session)
@@ -540,7 +542,7 @@ class TestFileService:
             patch('app.files.tasks.async_session', return_value=session_ctx),
             patch('app.files.tasks.build_file_service', return_value=mock_file_service),
         ):
-            result = await task.run(batch_size=250)
+            result = await cleanup_expired_files(batch_size=250)
 
         assert result == 3
         mock_file_service.cleanup_expired_and_lost.assert_awaited_once_with(batch_size=250)

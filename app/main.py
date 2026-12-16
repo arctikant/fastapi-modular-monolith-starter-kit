@@ -13,9 +13,9 @@ from app.core.configs import app_config
 from app.core.db.session import engine
 from app.core.exception_handlers import ExceptionHandlers
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
+from app.core.queue import close_queue, init_queue
 from app.core.routers import router_v1
 from app.core.services.cache import close_cache_service, init_cache_service
-from app.core.services.queue import close_queue_service, init_queue_service
 from app.core.services.storage import close_storage_service
 
 
@@ -41,8 +41,8 @@ async def lifespan(app_instance: FastAPI):  # noqa: ARG001
         ConfigurableRateLimiter.init(redis_client)
         stack.callback(ConfigurableRateLimiter.close)
 
-        stack.push_async_callback(close_queue_service)
-        await init_queue_service()
+        stack.push_async_callback(close_queue)
+        await init_queue()
 
         yield
 

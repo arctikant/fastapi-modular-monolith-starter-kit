@@ -97,8 +97,9 @@ app/
 │   ├── api/                     # Response envelopes, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
-│   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, queue, storage)
-│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, CacheServiceDep, @queued, @listener, etc.)
+│   ├── queue/                   # Taskiq broker, scheduler, lifecycle & worker shutdown setup
+│   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, storage)
+│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, CacheServiceDep, @listener, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── listeners.py             # Central import point for module event listeners
 │   ├── middlewares.py           # Request logging middleware
@@ -124,8 +125,24 @@ app/
 └── jobs/                        # Built-in module: Persistent background job tracking (Job, JobService, /jobs API)
 ```
 
-- **Inside each module:** requests follow a layered flow (`routes -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries.
+- **Inside each module:** code follows a strict unidirectional layered flow (`routes | listeners -> tasks -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries (enforced by `import-linter` in `pyproject.toml`).
 - **Across modules:** modules never import another module's repositories or ORM models directly. They communicate synchronously via exported `Gateway` interfaces (`DTO`s) and asynchronously via `Events`, keeping modules decoupled.
+
+```text
+Entrypoints (Delivery):    routes  |  listeners
+                                       │
+                                       ▼
+Background Tasks:                    tasks
+                                       │
+                                       ▼
+Business Logic:                     services
+                                       │
+                                       ▼
+Data Access:                      repositories
+                                       │
+                                       ▼
+Persistence:                         models
+```
 
 ## General
 
@@ -517,45 +534,51 @@ async def index(cache_service: CacheServiceDep) -> Response:
 
 **Key Notes:**
 
-- Use the `@queued` decorator from `app.core.deps` to register a queue task.
-- Each task must subclass `app.core.services.queue.BaseTask`, define a `__task_name__` attribute, and implement `run(...)`; `@queued` instantiates a fresh task instance per execution so instance state is never shared across runs.
+- Import `broker` from `app.core.queue` and decorate typed `async def` functions with `@broker.task(task_name='<mod>.<action>')`; always set an explicit `task_name` so in-flight messages survive module/function refactors.
 - Non-testing environments use `RedisStreamBroker` (`consumer_id='0'`, `xread_count=1`, `idle_timeout=300_000` for at-least-once delivery — keep tasks idempotent — and bounded `maxlen=10_000`) with a `JSONSerializer`-backed `RedisAsyncResultBackend` (`result_ex_time=3600`); `testing` uses `InMemoryBroker`.
-- Periodic/scheduled tasks can define `__schedule__: ClassVar[list[dict[str, Any]]] = [{'cron': '...'}]` on a `BaseTask` subclass; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
-- Broker startup/shutdown (`init_queue_service()` / `close_queue_service()`) is wired into FastAPI `lifespan` alongside non-testing DB engine disposal (`engine.dispose()`), while Taskiq `WORKER_SHUTDOWN` logs and continues past individual cleanup errors (cache, storage, `engine.dispose()`) so broker and result-backend pools still disconnect.
-- Use `QueueServiceDep` from `app.core.deps` to inject an `app.core.services.queue.QueueServiceInterface` instance via FastAPI DI.
-- Place module tasks in `tasks.py` and import them in `app/core/tasks.py` so workers and the scheduler discover them.
+- Periodic/scheduled tasks pass `schedule=[{'cron': '...'}]` directly to `@broker.task(...)`; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
+- Broker startup/shutdown (`init_queue()` / `close_queue()` from `app.core.queue`) is wired into FastAPI `lifespan` alongside non-testing DB engine disposal (`engine.dispose()`), while Taskiq `WORKER_SHUTDOWN` logs and continues past individual cleanup errors (cache, storage, `engine.dispose()`) so broker and result-backend pools still disconnect.
+- Place module tasks in `tasks.py` and import them in `app/core/tasks.py` so workers and the scheduler discover them. Enqueue tasks directly via `await my_task.kiq(...)` (preserving static type-checking, Taskiq parameter parsing, and `.kicker().with_labels(...)`).
+- `routes | listeners -> tasks -> services` (enforced by `import-linter`): `routes` and `listeners` are independent top-level entrypoints above `tasks`, which sits above `services`. `tasks` must never import `routes` or `listeners`, and services must never import `tasks.py` — trigger background work from `routes` or `listeners`, or inject an `enqueue` callable (`JobService.start_job` / `app/core/services/mail/service.py`).
 
 Example queue task:
 
 ```python
-from app.core.deps import queued
-from app.core.services.queue import BaseTask
+from app.core.queue import broker
+from app.core.services.mail.base_service import EmailData
+from app.core.services.mail.providers.aiosmtplib.service import AioSmtpLibMailService
 
-@queued
-class SendEmail(BaseTask):
-    __task_name__ = 'mail.send'
-
-    async def run(self, content: str, email_data: dict) -> None:
-        ...
-        message = EmailMessage()
-        ...
-
-        await aiosmtplib.send(message, **smtp_config)
+@broker.task(task_name='mail.send')
+async def send_email_task(content: str, email_data: EmailData) -> None:
+    await AioSmtpLibMailService.send_raw(content=content, email_data=email_data)
 ```
 
-Enqueueing a task with `QueueServiceDep`:
+Enqueueing a task:
 
 ```python
-from app.core.deps import QueueServiceDep
-
-@router.get('/')
-async def index(queue_service: QueueServiceDep) -> Response:
-    ...
-    await queue_service.push(
-        task=SendEmail,
-        data={'content': template.render(), 'email_data': email_data},
-    )
+await send_email_task.kiq(content=template.render(), email_data=email_data)
 ```
+
+#### Triggering Tasks Without Circular Dependencies
+
+Because background tasks sit below `routes | listeners` and above `services` (`routes | listeners -> tasks -> services`, enforced by `import-linter`), **`services` must never import `tasks.py`**. Otherwise, services importing tasks to enqueue work while tasks import services to run business logic creates the classic `service <-> tasks` circular dependency.
+
+To keep dependencies strictly acyclic as your codebase grows, use these three standard patterns:
+
+1. **Entrypoint Dispatch (`routes -> tasks` & `routes -> services`) — for user-triggered async jobs:**
+   The HTTP route validates input, coordinates state via a service, and enqueues the task directly (`await my_task.kiq(...)`), or passes an `enqueue` callback into `job_service.start_job(..., enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...))` (see `app/jobs/service.py`).
+2. **Domain Events (`service -> BaseEvent -> listeners -> tasks`) — for post-commit business side effects:**
+   The domain service commits its transaction and dispatches a `BaseEvent` via `EventsServiceDep` (for example, `OrderPaid`). A handler in `listeners.py` (entrypoint layer) subscribes to the event and calls `await generate_invoice_task.kiq(...)`, keeping services 100% ignorant of queues.
+3. **Dependency Inversion at the Composition Root (`Protocol` / callable injection) — for reusable infrastructure ports like `MailService`:**
+   When a shared service contract genuinely includes `.queue()`, define the typed `Protocol` once in the package's shared contracts module (`EnqueueEmailFn` in `app/core/services/mail/base_service.py`) instead of inside a provider or per caller. Keep `tasks.py` depending strictly downward on `service.py` (`send_email_task` -> `AioSmtpLibMailService.send_raw(...)`), and wire them together at the composition root (`app/core/services/mail/service.py` passing `enqueue=send_email_task.kiq`). If a domain module grows to multiple services triggering several internal tasks, group the enqueue methods into one shared `<Module>TaskDispatcher` `Protocol` (e.g., in `ports.py`, implemented in `tasks.py`) rather than repeating per-task callbacks across services.
+
+> [!TIP]
+> **Watch out for `deps.py <-> tasks.py` cycles in domain modules:** If a module's `tasks.py` imports `build_*_service` from `deps.py`, do **not** also import `tasks.py` inside `deps.py`. In domain modules, pass `enqueue` from `routes` or `listeners` (method injection) or keep worker `build_*_service` helpers separate from FastAPI DI wiring.
+
+**What to avoid:**
+
+- **String-based task lookups** (e.g., `send_task('mail.send')`) — erases static type checking (`ty`), IDE autocomplete, and safe parameter refactoring.
+- **Lazy imports inside methods** (e.g., `from .tasks import ...` inside a service method) — masks architectural cycles from `import-linter` instead of fixing the dependency direction.
 
 ### Mail service
 
@@ -570,7 +593,7 @@ async def index(queue_service: QueueServiceDep) -> Response:
 - Use `MailServiceDep` from `app.core.deps` to inject an `app.core.services.mail.MailServiceInterface` instance via FastAPI DI.
 - Each email template must subclass `app.core.services.mail.BaseTemplate` and implement `_get_dir(...)` and `_get_name(...)`.
 - Place email template classes in `emails/templates.py` inside each module, and HTML templates in `emails/views/`.
-- Emails can be sent immediately or dispatched in the background via `QueueService`.
+- Emails can be sent immediately (`AioSmtpLibMailService.send`) or dispatched in the background (`send_email_task` via `app/core/services/mail/service.py` wiring `send_email_task.kiq` into `AioSmtpLibMailService`).
 
 Example email template class:
 
@@ -613,7 +636,7 @@ async def index(mail_service: MailServiceDep) -> Response:
     template = UserRegistration(username=user.username, project_name=app_config.PROJECT_NAME, link=link)
     await mail_service.send(template=template, email_data=email_data)
 
-    # Or send in the background using QueueService
+    # Or send in the background via Taskiq
     await mail_service.queue(template=template, email_data=email_data)
 ```
 
@@ -650,7 +673,7 @@ await logger.a_info('Something happened')
 - `StorageServiceInterface` exposes `generate_presigned_put_url`, `generate_presigned_get_url` (with optional attachment filename sanitization), `head_object`, `put_object`, `get_object_bytes`, and `delete_object`.
 - `S3StorageService` separates `S3_ENDPOINT_URL` (used for internal server-to-S3 operations like `head_object`, `put_object`, `get_object_bytes`, `delete_object`) from `S3_PUBLIC_ENDPOINT_URL` (used to sign presigned URLs returned to clients), and supports configurable `S3_ADDRESSING_STYLE` (`path`, `virtual`, or `auto`).
 - On `docker compose up`, `rustfs_init` ensures `S3_TEMP_BUCKET` (`temp-upload`, with a 1-day expiration lifecycle rule) and `S3_MAIN_BUCKET` (`main-storage`) exist.
-- `get_storage_service()` returns a process-wide `S3StorageService` singleton that keeps lazily opened, pooled internal and public aioboto3 clients (pool size `S3_MAX_POOL_CONNECTIONS`). They are closed via `close_storage_service()` on FastAPI app shutdown (lifespan) and on Taskiq `WORKER_SHUTDOWN` (`app/core/services/queue/providers/taskiq/setup.py`).
+- `get_storage_service()` returns a process-wide `S3StorageService` singleton that keeps lazily opened, pooled internal and public aioboto3 clients (pool size `S3_MAX_POOL_CONNECTIONS`). They are closed via `close_storage_service()` on FastAPI app shutdown (lifespan) and on Taskiq `WORKER_SHUTDOWN` (`app/core/queue/setup.py`).
 
 ## Modules
 
@@ -701,7 +724,7 @@ The Account module implements authorization/authentication, email verification, 
 
 - Persistent file metadata table: `files_storage_files` (`app.files.models.StorageFile`)
 - Direct-to-object-storage presigned upload flow: `FileService`
-- Scheduled cleanup task: `CleanupExpiredFilesTask` (`app.files.tasks`)
+- Scheduled cleanup task: `cleanup_expired_files` (`app.files.tasks`)
 
 **Key Notes:**
 
@@ -711,7 +734,7 @@ The Account module implements authorization/authentication, email verification, 
 - `FileService` is injected into routes/services via `FileServiceDep` (from `app.files`), or constructed inside background workers via `build_file_service(session)`.
 - Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (verifying ownership via `ActiveUser.id`, expiration, and object existence/size via `head_object`).
 - `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
-- `CleanupExpiredFilesTask` runs daily at 03:00 UTC (`{'cron': '0 3 * * *'}`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
+- `cleanup_expired_files` runs daily at 03:00 UTC (`schedule=[{'cron': '0 3 * * *'}]`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
 
 ### Jobs (Background jobs) module
 
@@ -722,11 +745,11 @@ The Account module implements authorization/authentication, email verification, 
 
 **Key Notes:**
 
-- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks enqueued via `QueueService`.
+- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks.
 - `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
 - `jobs_tasks.user_id` is stored as an opaque integer identifier (indexed, with no cross-module SQL foreign key or ORM relationship).
 - `JobService` is injected into routes/services via `JobServiceDep` (from `app.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
-- `job_service.start_job(...)` creates a `PENDING` job record and pushes the `BaseTask` onto `QueueService` with `job_id`, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
+- `job_service.start_job(...)` creates a `PENDING` job record and invokes the supplied `enqueue(job_id)` callback, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
 - Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
 - Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to `ActiveUser.id`).
 

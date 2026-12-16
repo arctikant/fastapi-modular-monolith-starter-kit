@@ -106,7 +106,7 @@ root_package = "app"
 # 1. New domain module `app.<mod>`:
 #    - Add `"app.<mod>"` to Contract 1 (`forbidden_modules`) and to existing module facade contracts (`source_modules`).
 #    - Add a per-module facade `forbidden` contract (`allow_indirect_imports = true`) listing all internal submodules
-#      (exclude `listeners`/`tasks` when `app.core.listeners`/`app.core.tasks` are in `source_modules`), plus a `layers` contract.
+#      (keep `app.core.listeners`/`app.core.tasks` out of `source_modules` so module `listeners`/`tasks` can be listed in `forbidden_modules`), plus a `layers` contract.
 #    - Only use an `independence` contract between domain modules that have zero coupling (not even via `__init__.py` facades).
 # 2. Submodule / core package changes:
 #    - Keep each module's `forbidden_modules` in sync when adding/removing internal files (e.g., `policies`, `exceptions`).
@@ -119,6 +119,7 @@ source_modules = [
     "app.core.api",
     "app.core.configs",
     "app.core.db",
+    "app.core.queue",
     "app.core.services",
     "app.core.deps",
     "app.core.exception_handlers",
@@ -147,8 +148,6 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "app.core.routers",
-    "app.core.listeners",
-    "app.core.tasks",
     "app.main",
     "app.files",
     "app.jobs",
@@ -175,8 +174,6 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "app.core.routers",
-    "app.core.listeners",
-    "app.core.tasks",
     "app.main",
     "app.account",
     "app.jobs",
@@ -190,6 +187,7 @@ forbidden_modules = [
     "app.files.routes",
     "app.files.schemas",
     "app.files.service",
+    "app.files.tasks",
 ]
 
 [[tool.importlinter.contracts]]
@@ -198,8 +196,6 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "app.core.routers",
-    "app.core.listeners",
-    "app.core.tasks",
     "app.main",
     "app.account",
     "app.files",
@@ -217,29 +213,45 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "Account module enforces layered architecture"
 type = "layers"
+containers = ["app.account"]
 layers = [
-    "app.account.routes",
-    "app.account.services",
-    "app.account.repositories",
-    "app.account.models",
+    "routes | (listeners)",
+    "(tasks)",
+    "services",
+    "repositories",
+    "models",
 ]
 
 [[tool.importlinter.contracts]]
 name = "Files module enforces layered architecture"
 type = "layers"
+containers = ["app.files"]
 layers = [
-    "app.files.routes",
-    "app.files.service",
-    "app.files.repository",
-    "app.files.models",
+    "routes | (listeners)",
+    "tasks",
+    "service",
+    "repository",
+    "models",
 ]
 
 [[tool.importlinter.contracts]]
 name = "Jobs module enforces layered architecture"
 type = "layers"
+containers = ["app.jobs"]
 layers = [
-    "app.jobs.routes",
-    "app.jobs.service",
-    "app.jobs.repository",
-    "app.jobs.models",
+    "routes | (listeners)",
+    "(tasks)",
+    "service",
+    "repository",
+    "models",
+]
+
+[[tool.importlinter.contracts]]
+name = "Mail aiosmtplib provider enforces tasks above service"
+type = "layers"
+containers = ["app.core.services.mail.providers.aiosmtplib"]
+layers = [
+    "tasks",
+    "service",
+    "setup",
 ]

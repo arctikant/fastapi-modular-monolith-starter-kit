@@ -7,8 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api import NotFoundException
-from app.core.services.queue.base_service import QueueServiceInterface
-from app.core.services.queue.base_task import BaseTask
 from app.jobs.deps import build_job_service
 from app.jobs.enums import JobErrorKey, JobStatus
 from app.jobs.models import Job
@@ -25,13 +23,6 @@ class SampleJobType(IntEnum):
 
 class CustomJobErrorKey(StrEnum):
     TIMEOUT = 'timeout'
-
-
-class DummyTask(BaseTask):
-    __task_name__ = 'tests.dummy_task'
-
-    async def run(self) -> None:
-        return None
 
 
 class TestJobService:
@@ -179,37 +170,30 @@ class TestJobService:
         assert active.id == job.id
         assert await service.count_active_for_user(user.id, SampleJobType.IMPORT) == 1
 
-    async def test_start_job_creates_and_enqueues_task(self, db: AsyncSession) -> None:
-        queue_service = AsyncMock(spec=QueueServiceInterface)
-        service = JobService(job_repo=JobRepository(db=db, model=Job), queue_service=queue_service)
+    async def test_start_job_creates_and_enqueues_task(self, db: AsyncSession, service: JobService) -> None:
+        enqueue = AsyncMock()
         user = await UserFactory.create()
 
         job = await service.start_job(
             user_id=user.id,
             type_id=SampleJobType.IMPORT,
-            task=DummyTask,
+            enqueue=enqueue,
             meta={'resource_id': 7},
-            task_data={'source': 'csv'},
         )
 
         assert job.status_id == JobStatus.PENDING.value
         assert job.meta == {'resource_id': 7}
-        queue_service.push.assert_awaited_once_with(
-            task=DummyTask,
-            data={'source': 'csv', 'job_id': job.id},
-        )
+        enqueue.assert_awaited_once_with(job.id)
 
-    async def test_start_job_marks_failed_when_enqueue_fails(self, db: AsyncSession) -> None:
-        queue_service = AsyncMock(spec=QueueServiceInterface)
-        queue_service.push.side_effect = RuntimeError('Redis unavailable')
-        service = JobService(job_repo=JobRepository(db=db, model=Job), queue_service=queue_service)
+    async def test_start_job_marks_failed_when_enqueue_fails(self, db: AsyncSession, service: JobService) -> None:
+        enqueue = AsyncMock(side_effect=RuntimeError('Redis unavailable'))
         user = await UserFactory.create()
 
         with pytest.raises(RuntimeError, match='Redis unavailable'):
             await service.start_job(
                 user_id=user.id,
                 type_id=SampleJobType.EXPORT,
-                task=DummyTask,
+                enqueue=enqueue,
                 meta={'resource_id': 9},
             )
 
@@ -219,15 +203,3 @@ class TestJobService:
         assert persisted.finished_at is not None
         assert persisted.meta.get('error') == 'Failed to enqueue background task.'
         assert persisted.meta.get('error_key') == JobErrorKey.ENQUEUE_FAILED.value
-
-    async def test_start_job_requires_queue_service(self, db: AsyncSession, service: JobService) -> None:
-        user = await UserFactory.create()
-
-        with pytest.raises(RuntimeError, match='Queue service is required'):
-            await service.start_job(
-                user_id=user.id,
-                type_id=SampleJobType.EXPORT,
-                task=DummyTask,
-            )
-
-        assert await db.scalar(select(Job).where(Job.user_id == user.id)) is None

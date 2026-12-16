@@ -13,7 +13,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 
 ## Architecture & Ideology (Non-Negotiable)
 
-- **Intra-module layering:** `routes -> services -> repositories -> models`, using Pydantic `schemas` at API and module boundaries and optional `policies/` for action access checks.
+- **Intra-module layering:** `routes | listeners -> tasks -> services -> repositories -> models`, using Pydantic `schemas` at API and module boundaries and optional `policies/` for action access checks (enforced by `import-linter`). `routes` and `listeners` are independent top-level entrypoints; `tasks` must never import `routes` or `listeners`; `services`, `repositories`, and `models` must never import `tasks`. Trigger background tasks from `routes` or `listeners.py` (via `BaseEvent`), or invert the dependency by passing an `enqueue` callable/`Protocol` (method-injected like `JobService.start_job`, or constructor-injected at the composition root like `app/core/services/mail/service.py`). Also keep worker `build_*_service` helpers free of `tasks` imports if `tasks.py` imports `deps.py`.
 - **Strict cross-module boundaries:** A module must **never** import another module's `models`, `repositories`, `services`, or internal dependencies (`dependencies/`).
   - **Sync cross-module calls:** Import exclusively from `app/<module>/__init__.py` (e.g., `AccountGateway`, `ActiveUser`, `CurrentUser`, `UserDTO` from `app.account`). Gateways expose Pydantic DTOs — never ORM models.
   - **Async cross-module calls:** Dispatch `BaseEvent` subclasses via `EventsServiceDep` and subscribe via `@listener` in `listeners.py`.
@@ -31,7 +31,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 | Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/core/routers.py` under `router_v1` |
 | Domain module (`app/<mod>/`) | Update `[tool.importlinter]` in `pyproject.toml`: add to core `forbidden_modules` & existing facade `source_modules`, add module facade (`allow_indirect_imports = true`) & `layers` contracts, and keep `forbidden_modules` / core `source_modules` synced on submodule or `app/core/<pkg>` changes |
 | Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/core/listeners.py` |
-| Background/cron task (`@queued` `BaseTask` in `app/<mod>/tasks.py`) | Import module tasks in `app/core/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
+| Background/cron task (`@broker.task(task_name=...)` in `app/<mod>/tasks.py`) | Sits between `routes \| listeners` and `services` (`tasks` never imports `routes`/`listeners`; `services` never import `tasks`). Import `broker` from `app.core.queue` and import module tasks in `app/core/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
 | Upload type | Define a module-local `IntEnum`/`int` ID and register an `UploadPolicy` via `register_upload_policy(...)` at startup (conflicting duplicates raise `ValueError`) |
 | Background job type | Define a module-local `IntEnum`/`int` ID and pass it as `type_id` to `JobService` |
 | API / domain error key | Add `<domain>.<snake_case>` to a module-local `StrEnum` (e.g., `AccountErrorKey` in `app/account/enums.py`); keep `ErrorKey` (`app/core/api/error_keys.py`) for shared core/permission keys only |

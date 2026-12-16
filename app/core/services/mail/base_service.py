@@ -1,8 +1,9 @@
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 from app.core.services.mail.base_template import BaseTemplate
-from app.core.services.queue import QueueResult
 
 
 @dataclass
@@ -13,11 +14,15 @@ class EmailData:
     sender_name: str | None = None
 
 
+class EnqueueEmailFn(Protocol):
+    def __call__(self, *, content: str, email_data: EmailData) -> Awaitable[Any]: ...
+
+
 class MailServiceInterface(ABC):
     @abstractmethod
     async def send(self, template: BaseTemplate, email_data: EmailData) -> None:
         raise NotImplementedError
 
     @abstractmethod
-    async def queue(self, template: BaseTemplate, email_data: EmailData) -> QueueResult | None:
+    async def queue(self, template: BaseTemplate, email_data: EmailData) -> None:
         raise NotImplementedError

@@ -1,15 +1,14 @@
-from dataclasses import asdict
 from email.message import EmailMessage
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from app.core.configs import app_config
-from app.core.services.mail import BaseTemplate, EmailData
+from app.core.services.mail import BaseTemplate, EmailData, get_mail_service
 from app.core.services.mail.providers.aiosmtplib.service import AioSmtpLibMailService
 from app.core.services.mail.providers.aiosmtplib.setup import smtp_config
-from app.core.services.mail.providers.aiosmtplib.tasks import SendEmail
+from app.core.services.mail.providers.aiosmtplib.tasks import send_email_task
 
 
 class TestTemplate(BaseTemplate):
@@ -24,17 +23,9 @@ class TestTemplate(BaseTemplate):
 
 
 class TestEmailsMailService:
-    # Fixtures
-
-    @pytest.fixture
-    def mock_queue_service(self) -> AsyncMock:
-        return AsyncMock()
-
-    # Tests
-
     @patch('app.core.services.mail.providers.aiosmtplib.service.aiosmtplib', new_callable=AsyncMock)
-    async def test_send(self, mock_aiosmtplib: AsyncMock, mock_queue_service: Mock) -> None:
-        mail_service = AioSmtpLibMailService(queue_service=mock_queue_service)
+    async def test_send(self, mock_aiosmtplib: AsyncMock) -> None:
+        mail_service = AioSmtpLibMailService(enqueue=AsyncMock())
         template = TestTemplate()
         email_data = EmailData(
             subject='test_subject',
@@ -72,7 +63,7 @@ class TestEmailsMailService:
         email_data = EmailData(
             subject='test_subject',
             recipient='test_recipient',
-            sender_address='test_sender_address',
+            sender_address='sender@example.com',
             sender_name='test_sender_name',
         )
 
@@ -82,11 +73,11 @@ class TestEmailsMailService:
         mock_aiosmtplib.send.assert_called_once()
         args, kwargs = mock_aiosmtplib.send.call_args
 
-        assert args[0]['From'] == 'test_sender_name <test_sender_address>'
+        assert args[0]['From'] == 'test_sender_name <sender@example.com>'
 
-    async def test_queue(self, mock_queue_service: AsyncMock) -> None:
-        mail_service = AioSmtpLibMailService(queue_service=mock_queue_service)
-
+    async def test_queue(self) -> None:
+        mock_enqueue = AsyncMock()
+        mail_service = AioSmtpLibMailService(enqueue=mock_enqueue)
         template = TestTemplate()
         email_data = EmailData(
             subject='test_subject',
@@ -95,22 +86,52 @@ class TestEmailsMailService:
 
         await mail_service.queue(template=template, email_data=email_data)
 
-        mock_queue_service.push.assert_called_once_with(
-            task=SendEmail,
-            data={
-                'content': 'test_render',
-                'email_data': asdict(email_data),
-            },
+        mock_enqueue.assert_awaited_once_with(
+            content='test_render',
+            email_data=email_data,
         )
 
-    @patch('app.core.services.mail.providers.aiosmtplib.tasks.aiosmtplib', new_callable=AsyncMock)
-    async def test_send_email_task_run_accepts_queued_dict(self, mock_aiosmtplib: AsyncMock) -> None:
+    def test_build_message_quotes_sender_name_special_characters(self) -> None:
+        email_data = EmailData(
+            subject='test_subject',
+            recipient='test_recipient',
+            sender_address='sender@example.com',
+            sender_name='Acme, Inc.',
+        )
+
+        message = AioSmtpLibMailService._build_message(content='test_render', email_data=email_data)
+
+        assert message['From'] == '"Acme, Inc." <sender@example.com>'
+
+    def test_build_message_raises_when_sender_address_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(app_config, 'EMAIL_SENDER_ADDRESS', None)
         email_data = EmailData(
             subject='test_subject',
             recipient='test_recipient',
         )
 
-        await SendEmail().run(content='test_render', email_data=asdict(email_data))
+        with pytest.raises(RuntimeError, match='Email sender address is not configured'):
+            AioSmtpLibMailService._build_message(content='test_render', email_data=email_data)
+
+    async def test_send_raw_raises_when_not_configured(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(app_config, 'EMAIL_SENDER_ADDRESS', None)
+        email_data = EmailData(
+            subject='test_subject',
+            recipient='test_recipient',
+        )
+
+        with pytest.raises(RuntimeError, match='Required Email configuration parameters are not set'):
+            await send_email_task(content='test_render', email_data=email_data)
+
+    @patch('app.core.services.mail.providers.aiosmtplib.service.aiosmtplib', new_callable=AsyncMock)
+    async def test_send_email_task_executes_via_service(self, mock_aiosmtplib: AsyncMock) -> None:
+        email_data = EmailData(
+            subject='test_subject',
+            recipient='test_recipient',
+        )
+
+        assert send_email_task.task_name == 'mail.send'
+        await send_email_task(content='test_render', email_data=email_data)
 
         mock_aiosmtplib.send.assert_called_once()
         args, kwargs = mock_aiosmtplib.send.call_args
@@ -121,10 +142,27 @@ class TestEmailsMailService:
         assert sent_message['Subject'] == f'{app_config.PROJECT_NAME} | {email_data.subject}'
         assert kwargs == smtp_config
 
-    def test_init_raises_runtime_error_when_not_configured(
-        self, mock_queue_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_get_mail_service_wires_send_email_task(self) -> None:
+        template = TestTemplate()
+        email_data = EmailData(
+            subject='test_subject',
+            recipient='test_recipient',
+        )
+
+        with patch(
+            'app.core.services.mail.providers.aiosmtplib.tasks.send_email_task.kiq',
+            new_callable=AsyncMock,
+        ) as mock_kiq:
+            mail_service = get_mail_service()
+            await mail_service.queue(template=template, email_data=email_data)
+
+        mock_kiq.assert_awaited_once_with(
+            content='test_render',
+            email_data=email_data,
+        )
+
+    def test_init_raises_runtime_error_when_not_configured(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(app_config, 'EMAIL_SENDER_ADDRESS', None)
 
         with pytest.raises(RuntimeError, match='Required Email configuration parameters are not set'):
-            AioSmtpLibMailService(queue_service=mock_queue_service)
+            AioSmtpLibMailService(enqueue=AsyncMock())

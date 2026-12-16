@@ -74,13 +74,13 @@ def _should_manage_client_broker() -> bool:
     return not broker.is_worker_process and not broker.is_scheduler_process and not isinstance(broker, InMemoryBroker)
 
 
-async def init_broker() -> None:
+async def init_queue() -> None:
     """Initialize the Taskiq broker client resources outside worker/scheduler processes."""
     if _should_manage_client_broker():
         await broker.startup()
 
 
-async def close_broker() -> None:
+async def close_queue() -> None:
     """Shutdown the Taskiq broker client resources outside worker/scheduler processes."""
     if _should_manage_client_broker():
         await broker.shutdown()
