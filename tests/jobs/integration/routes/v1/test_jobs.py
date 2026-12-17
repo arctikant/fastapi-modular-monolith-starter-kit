@@ -5,7 +5,7 @@ from fastapi import status as http_status
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.api import Response, ResponseStatus
+from app.core.api import PROBLEM_MEDIA_TYPE, ProblemDetail
 from app.core.configs import app_config
 from app.jobs.enums import JobErrorKey, JobStatus
 from app.jobs.schemas import JobResponse
@@ -38,13 +38,11 @@ class TestJobsRouter:
         )
         assert response.status_code == http_status.HTTP_200_OK
 
-        parsed = Response[JobResponse].model_validate(response.json(), extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.external_id == job.external_id
-        assert parsed.data.type_id == 1
-        assert parsed.data.status_id == JobStatus.RUNNING.value
-        assert parsed.data.meta == {'resource_id': 12, 'total': 20, 'processed': 5}
+        parsed = JobResponse.model_validate(response.json(), extra='forbid')
+        assert parsed.external_id == job.external_id
+        assert parsed.type_id == 1
+        assert parsed.status_id == JobStatus.RUNNING.value
+        assert parsed.meta == {'resource_id': 12, 'total': 20, 'processed': 5}
 
     async def test_user_cannot_get_another_users_job(self, client: AsyncClient) -> None:
         user1 = await UserFactory.create()
@@ -62,7 +60,10 @@ class TestJobsRouter:
             headers={'Authorization': f'Bearer {tokens1["access_token"]}'},
         )
         assert response.status_code == http_status.HTTP_404_NOT_FOUND
-        assert response.json()['error_key'] == JobErrorKey.NOT_FOUND.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(response.json(), extra='forbid')
+        assert problem.type == f'urn:problem:{JobErrorKey.NOT_FOUND.value}'
+        assert problem.error_key == JobErrorKey.NOT_FOUND.value
 
     async def test_get_nonexistent_job_returns_404(self, client: AsyncClient) -> None:
         user = await UserFactory.create()
@@ -73,7 +74,10 @@ class TestJobsRouter:
             headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
         assert response.status_code == http_status.HTTP_404_NOT_FOUND
-        assert response.json()['error_key'] == JobErrorKey.NOT_FOUND.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(response.json(), extra='forbid')
+        assert problem.type == f'urn:problem:{JobErrorKey.NOT_FOUND.value}'
+        assert problem.error_key == JobErrorKey.NOT_FOUND.value
 
     async def test_unauthorized_user_cannot_get_job(self, client: AsyncClient) -> None:
         response = await client.get(
@@ -81,6 +85,8 @@ class TestJobsRouter:
             headers={'Authorization': 'Bearer invalid_token'},
         )
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        ProblemDetail.model_validate(response.json(), extra='forbid')
 
     def test_openapi_preserves_security_scheme(self) -> None:
         operation = app.openapi()['paths'][f'{app_config.API_V1_STR}/jobs/{{external_id}}']['get']

@@ -6,7 +6,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 # This import is necessary to proper loading of listeners
 from app.core import listeners  # noqa: F401
-from app.core.api import ConfigurableRateLimiter
+from app.core.api import ConfigurableRateLimiter, configure_problem_openapi
 from app.core.configs import app_config
 from app.core.db.session import engine
 from app.core.exception_handlers import ExceptionHandlers
@@ -71,6 +71,8 @@ if app_config.BACKEND_CORS_ORIGINS:
 
 for exception_class, handler in ExceptionHandlers.get_handlers().items():
     app.add_exception_handler(exception_class, handler)
+
+configure_problem_openapi(app)
 
 # Register routers
 app.include_router(router_v1, prefix=app_config.API_V1_STR)

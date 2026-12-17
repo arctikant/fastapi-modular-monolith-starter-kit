@@ -11,4 +11,4 @@ class JobStatus(IntEnum):
 
 class JobErrorKey(StrEnum):
     NOT_FOUND = 'job.not_found'
-    ENQUEUE_FAILED = 'enqueue_failed'
+    ENQUEUE_FAILED = 'job.enqueue_failed'

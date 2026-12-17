@@ -19,7 +19,13 @@ from app.account.models.user import User, UserStatus
 from app.account.schemas.token import TokenBase, TokenGroup
 from app.account.schemas.user import UserCreateRequest
 from app.account.services.auth import AuthService
-from app.core.api import ActionNotAllowed, InvalidInput, NotAuthorizedException
+from app.core.api import (
+    ActionNotAllowed,
+    ConflictException,
+    InvalidInput,
+    NotAuthorizedException,
+    RateLimitExceededException,
+)
 from app.core.configs import app_config
 from app.core.services.events import EventsServiceInterface
 from app.core.services.mail import EmailData
@@ -204,7 +210,7 @@ class TestAuthService:
             assert disabled_exc.value.error_key == AccountErrorKey.REGISTRATION_DISABLED.value
 
         with patch('app.account.config.account_config.USER_REGISTRATION_ALLOWED', True):
-            with pytest.raises(InvalidInput, match="Can't register user with this credentials") as conflict_exc:
+            with pytest.raises(ConflictException, match="Can't register user with this credentials") as conflict_exc:
                 await auth_service.register(user_data)
             assert conflict_exc.value.error_key == AccountErrorKey.REGISTRATION_CONFLICT.value
 
@@ -327,10 +333,14 @@ class TestAuthService:
         assert mock_mail_service.queue.call_count == 1
 
         # Immediate resend raises explicit rate limit error for authenticated user
-        with pytest.raises(InvalidInput, match='Please wait') as limit_exc:
+        with pytest.raises(RateLimitExceededException, match='Please wait') as limit_exc:
             await auth_service.resend_pending_email_verification(user)
         assert limit_exc.value.error_key == AccountErrorKey.VERIFICATION_RATE_LIMITED.value
         assert limit_exc.value.error_params == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
+        assert limit_exc.value.retry_after_seconds is not None
+        assert limit_exc.value.retry_after_seconds >= 1
+        assert limit_exc.value.headers is not None
+        assert int(limit_exc.value.headers['Retry-After']) == limit_exc.value.retry_after_seconds
 
         with freeze_time(datetime.now(UTC) + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES + 1)):
             await auth_service.resend_pending_email_verification(user)
@@ -489,6 +499,7 @@ class TestAuthService:
     def _check_token_group(self, token: TokenGroup, user: User) -> None:
         assert token
         assert token.access_token and isinstance(token.access_token, str)
+        assert token.expires_in == account_config.ACCESS_TOKEN_EXPIRE_MINUTES * 60
         assert isinstance(token, TokenGroup)
         assert isinstance(token.refresh_token, TokenBase)
 

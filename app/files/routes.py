@@ -1,9 +1,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter
+from fastapi import status as http_status
 
 from app.account import ActiveUser
-from app.core.api import Response
+from app.core.api import problem_responses
 from app.files.deps import FileServiceDep
 from app.files.schemas import (
     PresignedUploadRequest,
@@ -11,24 +12,30 @@ from app.files.schemas import (
     StorageFileResponse,
 )
 
-router = APIRouter()
+router = APIRouter(responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED))
 
 
-@router.post('/upload-url')
+@router.post(
+    '/upload-url',
+    status_code=http_status.HTTP_201_CREATED,
+    responses=problem_responses(http_status.HTTP_403_FORBIDDEN, http_status.HTTP_422_UNPROCESSABLE_CONTENT),
+)
 async def create_presigned_upload_url(
     request: PresignedUploadRequest,
     user: ActiveUser,
     file_service: FileServiceDep,
-) -> Response[PresignedUploadResponse]:
-    upload = await file_service.create_presigned_upload(user=user, request=request)
-    return Response(data=upload)
+) -> PresignedUploadResponse:
+    return await file_service.create_presigned_upload(user=user, request=request)
 
 
-@router.post('/files/{external_id}/finish')
+@router.post(
+    '/files/{external_id}/finish',
+    responses=problem_responses(http_status.HTTP_404_NOT_FOUND, http_status.HTTP_422_UNPROCESSABLE_CONTENT),
+)
 async def finish_file_upload(
     external_id: UUID,
     user: ActiveUser,
     file_service: FileServiceDep,
-) -> Response[StorageFileResponse]:
+) -> StorageFileResponse:
     storage_file = await file_service.finish_upload(external_id=external_id, user_id=user.id)
-    return Response(data=StorageFileResponse.model_validate(storage_file))
+    return StorageFileResponse.model_validate(storage_file)

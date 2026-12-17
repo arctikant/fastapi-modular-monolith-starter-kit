@@ -1,51 +1,75 @@
-from dataclasses import dataclass
-from enum import Enum
-from typing import Annotated, Self
+from http import HTTPStatus
+from typing import Any
 
-from pydantic import BaseModel, model_serializer, model_validator
+from pydantic import BaseModel
 
 from app.core.db import Pagination
 
-
-@dataclass
-class OmitIfNone:
-    pass
+PROBLEM_MEDIA_TYPE = 'application/problem+json'
+PROBLEM_TYPE_PREFIX = 'urn:problem:'
 
 
-class ResponseStatus(Enum):
-    SUCCESS = 0
-    ERROR = 1000
-    INVALID_INPUT = 1010
-    VALIDATION_ERROR = 1011
-    NOT_FOUND_ERROR = 1020
-    NOT_AUTHORIZED = 1030
-    ACTION_NOT_ALLOWED = 1031
-    RATE_LIMITED = 1032
+def http_status_title(status_code: int) -> str:
+    """Return the standard HTTP reason phrase for a status code, falling back to `'Error'`."""
+    try:
+        return HTTPStatus(status_code).phrase
+    except ValueError:
+        return 'Error'
 
 
-class ResponseMeta(BaseModel):
+def problem_type_uri(error_key: str | None) -> str:
+    """Build an RFC 9457 `type` URI from an optional machine-readable `error_key`."""
+    return f'{PROBLEM_TYPE_PREFIX}{error_key}' if error_key else 'about:blank'
+
+
+class ValidationErrorDetail(BaseModel):
+    """Sanitized field-level validation error entry (omits raw `input` values)."""
+
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class ProblemDetail(BaseModel):
+    """RFC 9457 Problem Details payload for HTTP API error responses."""
+
+    type: str
+    title: str
+    status: int
+    detail: str
+    instance: str | None = None
+    error_key: str | None = None
+    error_params: dict[str, str | int] | None = None
+    errors: list[ValidationErrorDetail] | None = None
+
+
+class MessageResponse(BaseModel):
+    """Status message response for asynchronous or accepted operations."""
+
+    message: str
+
+
+class PaginatedResponse[T](BaseModel):
+    """Direct paginated collection response containing typed items and pagination metadata."""
+
+    items: list[T]
     pagination: Pagination
 
 
-class Response[T](BaseModel):
-    code: ResponseStatus = ResponseStatus.SUCCESS
-    message: str | None = None
-    data: Annotated[T | None, OmitIfNone()] = None
+def problem_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
+    """Build OpenAPI `responses=` mappings documenting `application/problem+json` `ProblemDetail` errors.
 
-    @model_validator(mode='after')
-    def _set_default_message(self) -> Self:
-        if self.message is None:
-            self.message = self.code.name.lower().replace('_', ' ')
-        return self
-
-    @model_serializer
-    def _serialize(self):
-        omit_if_none_fields = {
-            k for k, v in type(self).model_fields.items() if any(isinstance(m, OmitIfNone) for m in v.metadata)
+    Emits `$ref: '#/components/schemas/ProblemDetail'` and expects `configure_problem_openapi(app)`
+    to register `ProblemDetail` in `components.schemas`.
+    """
+    return {
+        code: {
+            'description': http_status_title(code),
+            'content': {
+                PROBLEM_MEDIA_TYPE: {
+                    'schema': {'$ref': '#/components/schemas/ProblemDetail'},
+                },
+            },
         }
-
-        return {k: v for k, v in self if k not in omit_if_none_fields or v is not None}
-
-
-class PaginatedResponse[T](Response[T]):
-    meta: Annotated[ResponseMeta | None, OmitIfNone()] = None
+        for code in status_codes
+    }

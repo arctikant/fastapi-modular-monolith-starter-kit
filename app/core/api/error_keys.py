@@ -11,3 +11,4 @@ class ErrorKey(StrEnum):
     COMMON_VALIDATION_ERROR = 'common.validation_error'
     COMMON_INTERNAL_ERROR = 'common.internal_error'
     COMMON_RATE_LIMITED = 'common.rate_limited'
+    COMMON_CONFLICT = 'common.conflict'

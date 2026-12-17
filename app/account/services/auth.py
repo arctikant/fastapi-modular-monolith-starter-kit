@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, datetime, timedelta
 
 from jwt import InvalidTokenError
@@ -12,7 +13,13 @@ from app.account.repositories.token import TokenRepository
 from app.account.repositories.user import UserRepository
 from app.account.schemas.token import TokenBase, TokenGroup
 from app.account.schemas.user import UserCreate, UserCreateRequest, UserUpdate
-from app.core.api import ActionNotAllowed, InvalidInput, NotAuthorizedException
+from app.core.api import (
+    ActionNotAllowed,
+    ConflictException,
+    InvalidInput,
+    NotAuthorizedException,
+    RateLimitExceededException,
+)
 from app.core.configs import app_config
 from app.core.db import DatabaseIntegrityException
 from app.core.services.events import EventsServiceInterface
@@ -40,13 +47,18 @@ class AuthService:
                 error_key=AccountErrorKey.INVALID_CREDENTIALS,
             )
 
+        access_token_ttl = timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = security.generate_access_token(
             data={'sub': str(user.id)},
-            expires_delta=timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES),
+            expires_delta=access_token_ttl,
         )
         refresh_token_data = await self._create_refresh_token(user=user)
 
-        return TokenGroup(access_token=access_token, refresh_token=refresh_token_data)
+        return TokenGroup(
+            access_token=access_token,
+            expires_in=int(access_token_ttl.total_seconds()),
+            refresh_token=refresh_token_data,
+        )
 
     async def refresh_token(self, token: str) -> TokenGroup:
         # IMPROVEMENTS:
@@ -68,14 +80,19 @@ class AuthService:
             )
 
         user = token_instance.user
+        access_token_ttl = timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = security.generate_access_token(
             data={'sub': str(user.id)},
-            expires_delta=timedelta(minutes=account_config.ACCESS_TOKEN_EXPIRE_MINUTES),
+            expires_delta=access_token_ttl,
         )
         await self._token_repo.delete(model=token_instance, is_soft=False)
         refresh_token_data = await self._create_refresh_token(user=user)
 
-        return TokenGroup(access_token=access_token, refresh_token=refresh_token_data)
+        return TokenGroup(
+            access_token=access_token,
+            expires_in=int(access_token_ttl.total_seconds()),
+            refresh_token=refresh_token_data,
+        )
 
     async def logout(self, token: str) -> None:
         token_instance = await self._token_repo.get_by_token(token, token_type=TokenType.REFRESH)
@@ -92,7 +109,7 @@ class AuthService:
 
         user = await self._user_repo.get_by_email(user_data.email)
         if user:
-            raise InvalidInput(
+            raise ConflictException(
                 "Can't register user with this credentials",
                 error_key=AccountErrorKey.REGISTRATION_CONFLICT,
             )
@@ -109,7 +126,7 @@ class AuthService:
             )
             await self._user_repo.commit()
         except DatabaseIntegrityException:
-            raise InvalidInput(
+            raise ConflictException(
                 "Can't register user with this credentials",
                 error_key=AccountErrorKey.REGISTRATION_CONFLICT,
             )
@@ -137,7 +154,7 @@ class AuthService:
         if user.pending_email:
             existing_by_email = await self._user_repo.get_by_email(user.pending_email)
             if existing_by_email and existing_by_email.id != user.id:
-                raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
+                raise ConflictException('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
 
             try:
                 self._user_repo.update(
@@ -150,7 +167,7 @@ class AuthService:
                 await self._token_repo.delete(model=token_instance, is_soft=False)
                 await self._user_repo.commit()
             except DatabaseIntegrityException:
-                raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
+                raise ConflictException('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
             return
 
         if user.status_id == UserStatus.ACTIVE.value:
@@ -173,7 +190,7 @@ class AuthService:
                 return
 
         if user.pending_email and user.pending_email == email:
-            if await self._is_verification_rate_limited(user_id=user.id):
+            if await self._verification_retry_after_seconds(user_id=user.id) is not None:
                 return
             await self.send_email_change_verification(user=user, new_email=email)
             return
@@ -181,7 +198,7 @@ class AuthService:
         if user.status_id != UserStatus.NOT_VERIFIED.value:
             return
 
-        if await self._is_verification_rate_limited(user_id=user.id):
+        if await self._verification_retry_after_seconds(user_id=user.id) is not None:
             return
 
         await self._send_verification_email(user=user)
@@ -190,12 +207,14 @@ class AuthService:
         if not user.pending_email:
             raise InvalidInput('No pending email verification', error_key=AccountErrorKey.NO_PENDING_EMAIL)
 
-        if await self._is_verification_rate_limited(user_id=user.id):
+        retry_after = await self._verification_retry_after_seconds(user_id=user.id)
+        if retry_after is not None:
             resend_rate = account_config.VERIFICATION_TOKEN_RATE_MINUTES
-            raise InvalidInput(
+            raise RateLimitExceededException(
                 f'Please wait {resend_rate} minutes before requesting a new verification email',
                 error_key=AccountErrorKey.VERIFICATION_RATE_LIMITED,
                 error_params={'minutes': resend_rate},
+                retry_after_seconds=retry_after,
             )
 
         await self.send_email_change_verification(user=user, new_email=user.pending_email)
@@ -225,15 +244,16 @@ class AuthService:
 
         return f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token={verification_token.token}'
 
-    async def _is_verification_rate_limited(self, user_id: int) -> bool:
+    async def _verification_retry_after_seconds(self, user_id: int) -> int | None:
         existing_token = await self._token_repo.first(
             filters={'user_id': user_id, 'type_id': TokenType.VERIFICATION.value}
         )
         if not existing_token:
-            return False
+            return None
 
-        resend_rate = account_config.VERIFICATION_TOKEN_RATE_MINUTES
-        return existing_token.created_at > datetime.now(UTC) - timedelta(minutes=resend_rate)
+        retry_at = existing_token.created_at + timedelta(minutes=account_config.VERIFICATION_TOKEN_RATE_MINUTES)
+        remaining = math.ceil((retry_at - datetime.now(UTC)).total_seconds())
+        return remaining if remaining > 0 else None
 
     async def restore_password(self, email: str) -> None:
         user = await self._user_repo.get_by_email(email)

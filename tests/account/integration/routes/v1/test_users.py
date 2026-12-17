@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.account.enums import AccountErrorKey
 from app.account.models.user import User, UserStatus
 from app.account.schemas.user import PublicUserResponse
-from app.core.api import PaginatedResponse, Response, ResponseStatus
+from app.core.api import PROBLEM_MEDIA_TYPE, PaginatedResponse, ProblemDetail
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -33,13 +33,11 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = Response[PublicUserResponse].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.id == users[1].id
-        assert parsed.data.username == users[1].username
-        assert 'email' not in body['data']
-        assert 'pending_email' not in body['data']
+        parsed = PublicUserResponse.model_validate(body, extra='forbid')
+        assert parsed.id == users[1].id
+        assert parsed.username == users[1].username
+        assert 'email' not in body
+        assert 'pending_email' not in body
 
     async def test_unauthorized_user_cant_get_user_by_id(self, client: AsyncClient):
         user = await UserFactory.create()
@@ -51,8 +49,11 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_401_UNAUTHORIZED
+        assert problem.type == f'urn:problem:{AccountErrorKey.INVALID_ACCESS_TOKEN.value}'
+        assert problem.error_key == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_get_404_user_not_exists(self, client: AsyncClient):
         user = await UserFactory.create()
@@ -65,8 +66,11 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_404_NOT_FOUND
-        assert body['code'] == ResponseStatus.NOT_FOUND_ERROR.value
-        assert body['error_key'] == AccountErrorKey.USER_NOT_FOUND.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_404_NOT_FOUND
+        assert problem.type == f'urn:problem:{AccountErrorKey.USER_NOT_FOUND.value}'
+        assert problem.error_key == AccountErrorKey.USER_NOT_FOUND.value
 
     async def test_user_can_get_list_of_users(self, client: AsyncClient, db: AsyncSession):
         users = await UserFactory.create_batch_async(5)
@@ -89,15 +93,12 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = PaginatedResponse[list[PublicUserResponse]].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.meta is not None
-        assert len(parsed.data) == 2
-        assert parsed.meta.pagination.total == 4
-        assert parsed.meta.pagination.page == 2
-        assert parsed.meta.pagination.per_page == 2
-        for item in body['data']:
+        parsed = PaginatedResponse[PublicUserResponse].model_validate(body, extra='forbid')
+        assert len(parsed.items) == 2
+        assert parsed.pagination.total == 4
+        assert parsed.pagination.page == 2
+        assert parsed.pagination.per_page == 2
+        for item in body['items']:
             assert 'email' not in item
             assert 'pending_email' not in item
 
@@ -111,5 +112,8 @@ class TestUsersRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_401_UNAUTHORIZED
+        assert problem.type == f'urn:problem:{AccountErrorKey.INVALID_ACCESS_TOKEN.value}'
+        assert problem.error_key == AccountErrorKey.INVALID_ACCESS_TOKEN.value

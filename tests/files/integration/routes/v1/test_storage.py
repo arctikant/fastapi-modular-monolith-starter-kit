@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.api import ErrorKey, GeneralException, Response, ResponseStatus
+from app.core.api import PROBLEM_MEDIA_TYPE, ErrorKey, GeneralException, ProblemDetail
 from app.core.configs import app_config
 from app.core.services.storage import PresignedUploadURL, StorageObjectMeta, StorageServiceInterface
 from app.core.services.storage import get_storage_service as core_get_storage_service
@@ -135,7 +135,9 @@ class TestStorageRouter:
                 },
             )
             assert unknown_resp.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
-            assert unknown_resp.json()['error_key'] == FileErrorKey.INVALID_TYPE.value
+            assert unknown_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            unknown_problem = ProblemDetail.model_validate(unknown_resp.json(), extra='forbid')
+            assert unknown_problem.error_key == FileErrorKey.INVALID_TYPE.value
 
             # Invalid extension rejected
             bad_ext_resp = await client.post(
@@ -149,7 +151,9 @@ class TestStorageRouter:
                 },
             )
             assert bad_ext_resp.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
-            assert bad_ext_resp.json()['error_key'] == FileErrorKey.INVALID_EXTENSION.value
+            assert bad_ext_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            bad_ext_problem = ProblemDetail.model_validate(bad_ext_resp.json(), extra='forbid')
+            assert bad_ext_problem.error_key == FileErrorKey.INVALID_EXTENSION.value
 
             # Oversized (>5 MB) rejected
             huge_resp = await client.post(
@@ -163,7 +167,9 @@ class TestStorageRouter:
                 },
             )
             assert huge_resp.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
-            assert huge_resp.json()['error_key'] == FileErrorKey.SIZE_OUT_OF_RANGE.value
+            assert huge_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            huge_problem = ProblemDetail.model_validate(huge_resp.json(), extra='forbid')
+            assert huge_problem.error_key == FileErrorKey.SIZE_OUT_OF_RANGE.value
 
             # Guard rejection returns 403
             guard_resp = await client.post(
@@ -177,7 +183,9 @@ class TestStorageRouter:
                 },
             )
             assert guard_resp.status_code == http_status.HTTP_403_FORBIDDEN
-            assert guard_resp.json()['error_key'] == ErrorKey.PERMISSION_ACTION_NOT_ALLOWED.value
+            assert guard_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            guard_problem = ProblemDetail.model_validate(guard_resp.json(), extra='forbid')
+            assert guard_problem.error_key == ErrorKey.PERMISSION_ACTION_NOT_ALLOWED.value
 
             # Success with octet-stream normalization for .docx
             ok_resp = await client.post(
@@ -190,19 +198,17 @@ class TestStorageRouter:
                     'file_size': 4096,
                 },
             )
-            assert ok_resp.status_code == http_status.HTTP_200_OK
-            parsed = Response[PresignedUploadResponse].model_validate(ok_resp.json(), extra='forbid')
-            assert parsed.code == ResponseStatus.SUCCESS
-            assert parsed.data is not None
-            assert parsed.data.upload_url == 'http://localhost:9000/temp-upload/key.docx?sig=1'
-            assert parsed.data.expires_in == 300
-            assert parsed.data.headers == {
+            assert ok_resp.status_code == http_status.HTTP_201_CREATED
+            parsed = PresignedUploadResponse.model_validate(ok_resp.json(), extra='forbid')
+            assert parsed.upload_url == 'http://localhost:9000/temp-upload/key.docx?sig=1'
+            assert parsed.expires_in == 300
+            assert parsed.headers == {
                 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
             }
 
             stored = await db.scalar(select(StorageFile).where(StorageFile.user_id == user.id))
             assert stored is not None
-            assert stored.external_id == parsed.data.external_id
+            assert stored.external_id == parsed.external_id
             assert stored.status_id == FileStatus.INIT.value
             assert stored.type_id == IntegrationFileType.DOCUMENT.value
         finally:
@@ -236,6 +242,8 @@ class TestStorageRouter:
                 headers={'Authorization': f'Bearer {other_tokens["access_token"]}'},
             )
             assert other_resp.status_code == http_status.HTTP_404_NOT_FOUND
+            assert other_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            ProblemDetail.model_validate(other_resp.json(), extra='forbid')
 
             # Missing in S3 returns 422
             missing_resp = await client.post(
@@ -243,6 +251,8 @@ class TestStorageRouter:
                 headers={'Authorization': f'Bearer {owner_tokens["access_token"]}'},
             )
             assert missing_resp.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
+            assert missing_resp.headers['content-type'] == PROBLEM_MEDIA_TYPE
+            ProblemDetail.model_validate(missing_resp.json(), extra='forbid')
 
             # Present in S3 transitions to SUCCESS
             mock_storage.head_object = AsyncMock(
@@ -253,11 +263,9 @@ class TestStorageRouter:
                 headers={'Authorization': f'Bearer {owner_tokens["access_token"]}'},
             )
             assert ok_resp.status_code == http_status.HTTP_200_OK
-            parsed = Response[StorageFileResponse].model_validate(ok_resp.json(), extra='forbid')
-            assert parsed.code == ResponseStatus.SUCCESS
-            assert parsed.data is not None
-            assert parsed.data.status_id == FileStatus.SUCCESS.value
-            assert parsed.data.size_bytes == 2048
+            parsed = StorageFileResponse.model_validate(ok_resp.json(), extra='forbid')
+            assert parsed.status_id == FileStatus.SUCCESS.value
+            assert parsed.size_bytes == 2048
         finally:
             app.dependency_overrides.pop(core_get_storage_service, None)
 

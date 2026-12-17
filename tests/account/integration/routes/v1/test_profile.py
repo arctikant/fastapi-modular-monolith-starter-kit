@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.account.config import account_config
 from app.account.enums import AccountErrorKey
 from app.account.schemas.user import UserResponse
-from app.core.api import Response, ResponseStatus
+from app.core.api import PROBLEM_MEDIA_TYPE, MessageResponse, ProblemDetail
 from app.core.configs import app_config
 from tests.factories.user import UserFactory
 from tests.utils import login_user
@@ -34,12 +34,10 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = Response[UserResponse].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.id == user.id
-        assert parsed.data.username == user.username
-        assert parsed.data.email == user.email
+        parsed = UserResponse.model_validate(body, extra='forbid')
+        assert parsed.id == user.id
+        assert parsed.username == user.username
+        assert parsed.email == user.email
 
     async def test_unauthorized_user_cant_get_profile(self, client: AsyncClient):
         response = await client.get(
@@ -49,8 +47,11 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_401_UNAUTHORIZED
+        assert problem.type == f'urn:problem:{AccountErrorKey.INVALID_ACCESS_TOKEN.value}'
+        assert problem.error_key == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_update_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -64,11 +65,9 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = Response[UserResponse].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.id == user.id
-        assert parsed.data.username == 'new_username'
+        parsed = UserResponse.model_validate(body, extra='forbid')
+        assert parsed.id == user.id
+        assert parsed.username == 'new_username'
 
         await db.refresh(user)
         assert user.username == 'new_username'
@@ -84,7 +83,9 @@ class TestProfileRouter:
             json={'current_password': 'wrong_password', 'password': 'newpassword123'},
         )
         assert bad_response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert bad_response.json()['error_key'] == AccountErrorKey.INCORRECT_CURRENT_PASSWORD.value
+        assert bad_response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        bad_problem = ProblemDetail.model_validate(bad_response.json(), extra='forbid')
+        assert bad_problem.error_key == AccountErrorKey.INCORRECT_CURRENT_PASSWORD.value
 
         # Correct current_password succeeds and revokes existing refresh tokens
         ok_response = await client.patch(
@@ -96,13 +97,16 @@ class TestProfileRouter:
             },
         )
         assert ok_response.status_code == http_status.HTTP_200_OK
+        UserResponse.model_validate(ok_response.json(), extra='forbid')
 
         refresh_response = await client.post(
             f'{app_config.API_V1_STR}/account/auth/refresh-token',
-            json={'refresh_token': tokens['refresh_token']['token']},
+            json={'refresh_token': tokens['refresh_token']},
         )
         assert refresh_response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert refresh_response.json()['error_key'] == AccountErrorKey.INVALID_REFRESH_TOKEN.value
+        assert refresh_response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        refresh_problem = ProblemDetail.model_validate(refresh_response.json(), extra='forbid')
+        assert refresh_problem.error_key == AccountErrorKey.INVALID_REFRESH_TOKEN.value
 
     async def test_unauthorized_user_cant_update_profile(self, client: AsyncClient):
         response = await client.patch(
@@ -113,8 +117,10 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_401_UNAUTHORIZED
+        assert problem.error_key == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_delete_its_profile(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create()
@@ -124,10 +130,9 @@ class TestProfileRouter:
             f'{app_config.API_V1_STR}/account/profile',
             headers={'Authorization': f'Bearer {tokens["access_token"]}'},
         )
-        body = response.json()
 
-        assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
+        assert response.status_code == http_status.HTTP_204_NO_CONTENT
+        assert response.content == b''
 
         await db.refresh(user)
         assert user and user.deleted_at is not None
@@ -140,8 +145,10 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert body['code'] == ResponseStatus.NOT_AUTHORIZED.value
-        assert body['error_key'] == AccountErrorKey.INVALID_ACCESS_TOKEN.value
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        problem = ProblemDetail.model_validate(body, extra='forbid')
+        assert problem.status == http_status.HTTP_401_UNAUTHORIZED
+        assert problem.error_key == AccountErrorKey.INVALID_ACCESS_TOKEN.value
 
     async def test_user_can_request_email_change(self, client: AsyncClient, db: AsyncSession):
         user = await UserFactory.create(email='current@example.com')
@@ -159,11 +166,9 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = Response[UserResponse].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.email == 'current@example.com'
-        assert parsed.data.pending_email == 'requested@example.com'
+        parsed = UserResponse.model_validate(body, extra='forbid')
+        assert parsed.email == 'current@example.com'
+        assert parsed.pending_email == 'requested@example.com'
 
         await db.refresh(user)
         assert user.email == 'current@example.com'
@@ -175,8 +180,8 @@ class TestProfileRouter:
             f'{app_config.API_V1_STR}/account/auth/verify-email',
             json={'token': token},
         )
-        assert verify_response.status_code == http_status.HTTP_200_OK
-        assert verify_response.json()['code'] == ResponseStatus.SUCCESS.value
+        assert verify_response.status_code == http_status.HTTP_204_NO_CONTENT
+        assert verify_response.content == b''
 
         await db.refresh(user)
         assert user.email == 'requested@example.com'
@@ -194,10 +199,8 @@ class TestProfileRouter:
         body = response.json()
 
         assert response.status_code == http_status.HTTP_200_OK
-        parsed = Response[UserResponse].model_validate(body, extra='forbid')
-        assert parsed.code == ResponseStatus.SUCCESS
-        assert parsed.data is not None
-        assert parsed.data.pending_email is None
+        parsed = UserResponse.model_validate(body, extra='forbid')
+        assert parsed.pending_email is None
 
         await db.refresh(user)
         assert user.pending_email is None
@@ -220,12 +223,15 @@ class TestProfileRouter:
             )
         body = response.json()
 
-        assert response.status_code == http_status.HTTP_200_OK
-        assert body['code'] == ResponseStatus.SUCCESS.value
-        assert body['message'] == 'Verification email successfully sent'
+        assert response.status_code == http_status.HTTP_202_ACCEPTED
+        msg = MessageResponse.model_validate(body, extra='forbid')
+        assert msg.message == 'Verification email has been queued'
         mock_queue.assert_awaited_once()
 
-        assert limited_response.status_code == http_status.HTTP_400_BAD_REQUEST
-        limited_body = limited_response.json()
-        assert limited_body['error_key'] == AccountErrorKey.VERIFICATION_RATE_LIMITED.value
-        assert limited_body['error_params'] == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}
+        assert limited_response.status_code == http_status.HTTP_429_TOO_MANY_REQUESTS
+        assert limited_response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        assert int(limited_response.headers['retry-after']) >= 1
+        limited_problem = ProblemDetail.model_validate(limited_response.json(), extra='forbid')
+        assert limited_problem.type == f'urn:problem:{AccountErrorKey.VERIFICATION_RATE_LIMITED.value}'
+        assert limited_problem.error_key == AccountErrorKey.VERIFICATION_RATE_LIMITED.value
+        assert limited_problem.error_params == {'minutes': account_config.VERIFICATION_TOKEN_RATE_MINUTES}

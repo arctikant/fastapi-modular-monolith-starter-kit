@@ -26,10 +26,10 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 - **Modular Monolith Boundaries** — Self-contained modules communicate synchronously via typed `Gateways` (exposing DTOs, not ORM models) and asynchronously via domain events, verified automatically with `import-linter` contracts.
 - **AI-Agent Ready** — Ships with progressive-disclosure instructions ([`AGENTS.md`](AGENTS.md) + on-demand [`docs/agents/`](docs/agents/) guides) and mechanical guardrails (`Ruff`, `ty`, `import-linter`, `pytest`) so coding agents can add modules and features safely without architectural drift ([details](#ai-assisted-development)).
 - **Async Data Layer** — `SQLAlchemy 2.0+` (async), `psycopg3`, and `Alembic`, with `BaseModel`, `SoftDeleteMixin`, and a generic `BaseRepository` supporting pagination, sorting, filtering, and search.
-- **Auth & Account Module** — Complete JWT authentication, DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
+- **Auth & Account Module** — Complete OAuth2-compatible JWT authentication (working out of the box with Swagger UI's Authorize flow), DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
 - **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/jobs/`) and a status polling API.
 - **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/files/`), and scheduled cleanup.
-- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and standardized API responses/exceptions.
+- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and RFC 9457 (`application/problem+json`) error handling.
 - **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff`, `ty`, and `import-linter`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
 
 ## Table of Contents
@@ -94,7 +94,7 @@ app/
 ├── main.py                      # FastAPI app, lifespan, middlewares, exception handlers, /api/v1 router
 ├── backend_pre_start.py         # DB readiness check before app startup
 ├── core/                        # Pure shared infrastructure & cross-cutting capabilities
-│   ├── api/                     # Response envelopes, ListQuery, rate limiter, API exceptions
+│   ├── api/                     # Problem Details (RFC 9457), pagination/message schemas, OpenAPI helper, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
 │   ├── queue/                   # Taskiq broker, scheduler, lifecycle & worker shutdown setup
@@ -220,9 +220,13 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
     async def get_list(
         user_service: UserServiceDep,
         query: Annotated[UserListQuery, Query()],
-    ) -> PaginatedResponse[list[PublicUserResponse]]:
-        users = await user_service.get_list(query.to_list_params(), PublicUserResponse)
-        ...
+    ) -> PaginatedResponse[PublicUserResponse]:
+        users = await user_service.get_list(query.to_list_params())
+
+        return PaginatedResponse[PublicUserResponse](
+            items=[PublicUserResponse.model_validate(user) for user in users.items],
+            pagination=users.pagination,
+        )
     ```
 
 - `app.core.api.ConfigurableRateLimiter` — a simple wrapper around `RateLimiter` from `fastapi-limiter` that allows enabling/disabling rate limiting via config.
@@ -247,7 +251,7 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
     With this configuration hook, you can set `RATE_LIMITER_ENABLED=False` in `.test.env` to disable rate limiting in tests.
 
-- `app.core.api` also provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `RateLimitExceededException`, `ActionNotAllowed`) and core `ErrorKey` values with optional `error_key`, `error_params`, and HTTP `headers` support, handled uniformly by `app.core.exception_handlers.ExceptionHandlers` (module-specific error keys live in each module's `enums.py`).
+- **Direct HTTP responses & RFC 9457 Problem Details:** Endpoints return resource schemas directly (`UserResponse`, `PresignedUploadResponse`, `PaginatedResponse[T]`, `MessageResponse` on `202 Accepted`, and `204 No Content` with an empty body on delete/action endpoints). `app.core.api` provides shared API exceptions (`GeneralException`, `InvalidInput`, `NotFoundException`, `NotAuthorizedException`, `ConflictException`, `RateLimitExceededException`, `ActionNotAllowed`) and core `ErrorKey` values with optional `error_key`, `error_params`, `title`, and HTTP `headers` support, serialized uniformly as RFC 9457 `application/problem+json` (`ProblemDetail`) by `app.core.exception_handlers.ExceptionHandlers` (module-specific error keys live in each module's `enums.py`). `configure_problem_openapi(app)` aligns OpenAPI `422` validation schemas to `ProblemDetail`, and `problem_responses(...)` documents additional error status codes cleanly on routes.
 
 ### Config
 
@@ -394,7 +398,7 @@ Other modules can then inject and call the Gateway via FastAPI DI:
 from app.account import AccountGateway
 
 @router.get('/comments/{comment_id}')
-async def get(account_gateway: AccountGateway) -> Response:
+async def get(account_gateway: AccountGateway) -> CommentResponse:
     ...
     user = await account_gateway.get_user(user_id)
     ...
@@ -457,8 +461,8 @@ Dispatching an event with `EventsServiceDep`:
 from app.account import UserCreated
 from app.core.deps import EventsServiceDep
 
-@router.post('/users')
-async def create_user(events_service: EventsServiceDep) -> Response:
+@router.post('/users', status_code=201)
+async def create_user(events_service: EventsServiceDep) -> UserResponse:
     ...
     await events_service.dispatch(UserCreated(id=user.id, email=user.email, username=user.username))
     ...
@@ -511,7 +515,7 @@ Direct cache operations via `CacheServiceDep` (or `get_cache_service()` in worke
 from app.core.deps import CacheServiceDep
 
 @router.get('/')
-async def index(cache_service: CacheServiceDep) -> Response:
+async def index(cache_service: CacheServiceDep) -> dict[str, str]:
     ...
     await cache_service.set(key='items:1', value={'name': 'Widget'}, ttl=60)
     await cache_service.get('items:1')
@@ -626,7 +630,7 @@ from app.core.services.mail import EmailData
 from app.core.deps import MailServiceDep
 
 @router.get('/')
-async def index(mail_service: MailServiceDep) -> Response:
+async def index(mail_service: MailServiceDep) -> MessageResponse:
     ...
     email_data = EmailData(subject='Successful registration', recipient=user.email)
     template = UserRegistration(username=user.username, project_name=app_config.PROJECT_NAME, link=link)
@@ -709,7 +713,8 @@ await logger.a_info('Something happened')
 
 The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
 
-- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_VERIFY_EMAIL_URL?token=...`, which the frontend confirms via `POST /api/v1/account/auth/verify-email` (preventing email scanners from consuming one-time tokens via link prefetch). Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `200 OK` responses to prevent account enumeration.
+- **OAuth2-compatible login & token refresh:** `POST /api/v1/account/auth/login` and `POST /api/v1/account/auth/refresh-token` return an RFC 6749 §5.1-compliant flat `TokenResponse` (`access_token`, `token_type: "bearer"`, `expires_in`, `refresh_token`, `refresh_token_expires_at`) with `Cache-Control: no-store`, so Swagger UI's OAuth2 **Authorize** flow works directly with `OAuth2PasswordBearer`.
+- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_VERIFY_EMAIL_URL?token=...`, which the frontend confirms via `POST /api/v1/account/auth/verify-email` (`204 No Content`, preventing email scanners from consuming one-time tokens via link prefetch). Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `202 Accepted` (`MessageResponse`) responses to prevent account enumeration.
 - **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification. Both password changes and password resets revoke all active refresh tokens for the user.
 - **Unified DB-backed tokens:** `account_tokens` stores HMAC-SHA256 hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified in constant time against the full token hash), supporting multiple concurrent refresh-token sessions per user (`POST /api/v1/account/auth/logout` revokes the targeted session).
 - **Soft-delete uniqueness:** active `email` and `username` uniqueness uses PostgreSQL partial unique indexes (`WHERE deleted_at IS NULL`) so soft-deleted users' emails and usernames can be reused.

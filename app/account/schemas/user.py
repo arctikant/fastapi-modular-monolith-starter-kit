@@ -9,10 +9,10 @@ from app.core.api import ListQuery
 class UserBase(BaseModel):
     model_config = ConfigDict(use_enum_values=True, from_attributes=True)
 
-    username: str | None = Field(min_length=3, max_length=50)
-    email: EmailStr | None
+    username: str
+    email: EmailStr
     pending_email: EmailStr | None = None
-    status_id: UserStatus | None = None
+    status_id: UserStatus
 
 
 # Requests

@@ -14,7 +14,7 @@ from app.account.schemas.user import UserUpdateRequest
 from app.account.security import verify_password
 from app.account.services.auth import AuthService
 from app.account.services.user import UserService
-from app.core.api import InvalidInput
+from app.core.api import ConflictException, InvalidInput
 from app.core.db import DatabaseException, ListParams, PaginatedResult, Pagination
 from app.core.services.events import EventsServiceInterface
 from tests.account.factories.token import TokenFactory
@@ -73,14 +73,14 @@ class TestUserService:
         # Check that cannot change email to existing one
         user_data = UserUpdateRequest(email=users[1].email)
 
-        with pytest.raises(InvalidInput, match='Email is already in use') as exc:
+        with pytest.raises(ConflictException, match='Email is already in use') as exc:
             await user_service.update(users[0], user_data)
         assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 
         # Check that cannot change username to existing one
         user_data = UserUpdateRequest(username=users[1].username)
 
-        with pytest.raises(InvalidInput, match='Username is already in use') as exc:
+        with pytest.raises(ConflictException, match='Username is already in use') as exc:
             await user_service.update(users[0], user_data)
         assert exc.value.error_key == AccountErrorKey.USERNAME_IN_USE.value
 
@@ -133,12 +133,12 @@ class TestUserService:
         await UserFactory.create(email='other@example.com', pending_email='other_pending@example.com')
 
         # Cannot use existing email
-        with pytest.raises(InvalidInput, match='Email is already in use') as exc:
+        with pytest.raises(ConflictException, match='Email is already in use') as exc:
             await user_service.update(user, UserUpdateRequest(email='other@example.com'))
         assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 
         # Cannot use another user's pending email
-        with pytest.raises(InvalidInput, match='Email is already in use') as exc:
+        with pytest.raises(ConflictException, match='Email is already in use') as exc:
             await user_service.update(user, UserUpdateRequest(email='other_pending@example.com'))
         assert exc.value.error_key == AccountErrorKey.EMAIL_IN_USE.value
 

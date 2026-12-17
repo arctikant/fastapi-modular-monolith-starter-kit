@@ -40,7 +40,7 @@ def init_factories(self, db: AsyncSession) -> None:
 ## Integration Test Conventions (Refer to `tests/account/integration/routes/v1/test_users.py`)
 
 - Use `client: AsyncClient`, create actors via factories, and authenticate via `tokens = await login_user(client=client, user=user)` (`headers={'Authorization': f"Bearer {tokens['access_token']}"}`).
-- Assert HTTP status code (`fastapi.status`), `body['code'] == ResponseStatus.<...>.value` (or `parsed.code == ResponseStatus.<...>`), `body['error_key'] == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value`) on error paths, and validate success payloads using Pydantic response schemas (`parsed = Response[MyResponse].model_validate(body, extra='forbid')` or `PaginatedResponse[list[MyResponse]].model_validate(body, extra='forbid')`, asserting `parsed.data is not None` and explicitly asserting excluded sensitive fields are absent when relevant).
+- Assert HTTP status code (`fastapi.status`). On error paths, assert `response.headers['content-type'] == PROBLEM_MEDIA_TYPE` (`'application/problem+json'`), validate `problem = ProblemDetail.model_validate(body, extra='forbid')`, and assert `problem.error_key == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value`) and `problem.type == f'urn:problem:{problem.error_key}'`. On success paths, validate direct Pydantic response schemas (`parsed = MyResponse.model_validate(body, extra='forbid')`, `PaginatedResponse[MyResponse].model_validate(body, extra='forbid')`, or `MessageResponse.model_validate(body, extra='forbid')`), asserting `response.content == b''` for `204 No Content` endpoints and explicitly asserting excluded sensitive fields are absent when relevant.
 
 ## Running Tests & Coverage
 

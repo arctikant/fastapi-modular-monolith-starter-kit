@@ -7,7 +7,7 @@ from fastapi import status as http_status
 from httpx import ASGITransport, AsyncClient
 from pydantic import Field, ValidationError
 
-from app.core.api import ErrorKey, ListQuery
+from app.core.api import PROBLEM_MEDIA_TYPE, ErrorKey, ListQuery
 from app.core.db import FilterParam, ListParams, SortOrder, SortParam
 from app.core.exception_handlers import ExceptionHandlers
 
@@ -172,7 +172,11 @@ class TestListQuery:
 
         body = response.json()
         assert response.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.headers['content-type'] == PROBLEM_MEDIA_TYPE
+        assert body['status'] == http_status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert body['type'] == f'urn:problem:{ErrorKey.COMMON_VALIDATION_ERROR.value}'
         assert body['error_key'] == ErrorKey.COMMON_VALIDATION_ERROR.value
+        assert isinstance(body['errors'], list)
 
     def test_openapi_exposes_typed_query_parameters(self) -> None:
         test_app = _build_test_app()

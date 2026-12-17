@@ -13,4 +13,4 @@ async def login_user(client: AsyncClient, user: User) -> dict:
             'password': UserFactory.get_password(),
         },
     )
-    return response.json()['data']
+    return response.json()

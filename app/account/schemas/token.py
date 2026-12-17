@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.account.enums import TokenType
 
@@ -19,6 +20,7 @@ class TokenBase(BaseModel):
 
 class TokenGroup(BaseModel):
     access_token: str
+    expires_in: int
     refresh_token: TokenBase
 
 
@@ -36,14 +38,25 @@ class LogoutRequest(BaseModel):
 # Responses
 
 
-class RefreshTokenResponse(BaseModel):
-    token: str = Field(min_length=48, max_length=48)
-    expires_at: datetime
+class TokenResponse(BaseModel):
+    """RFC 6749 §5.1 compliant OAuth2 bearer token response."""
 
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
-class TokenGroupResponse(TokenGroup):
-    refresh_token: RefreshTokenResponse  # type: ignore
-    token_type: str
+    access_token: str
+    token_type: Literal['bearer'] = 'bearer'
+    expires_in: int
+    refresh_token: str
+    refresh_token_expires_at: datetime
+
+    @classmethod
+    def from_token_group(cls, token_group: TokenGroup) -> Self:
+        return cls(
+            access_token=token_group.access_token,
+            expires_in=token_group.expires_in,
+            refresh_token=token_group.refresh_token.token,
+            refresh_token_expires_at=token_group.refresh_token.expires_at,
+        )
 
 
 # Repository DTOs

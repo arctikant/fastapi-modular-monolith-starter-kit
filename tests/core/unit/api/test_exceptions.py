@@ -7,13 +7,13 @@ from starlette.responses import Response as StarletteResponse
 
 from app.core.api import (
     ActionNotAllowed,
+    ConflictException,
     ErrorKey,
     GeneralException,
     InvalidInput,
     NotAuthorizedException,
     NotFoundException,
     RateLimitExceededException,
-    ResponseStatus,
 )
 from app.core.api.controlled_rate_limiter import default_rate_limit_callback
 
@@ -27,7 +27,7 @@ class TestApiExceptions:
         exc = GeneralException(message='boom', status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR)
         assert exc.message == 'boom'
         assert exc.status_code == http_status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert exc.status == ResponseStatus.ERROR
+        assert exc.title == 'Internal Server Error'
         assert exc.error_key is None
         assert exc.error_params is None
         assert exc.headers is None
@@ -37,7 +37,9 @@ class TestApiExceptions:
             status_code=http_status.HTTP_400_BAD_REQUEST,
             error_key=ErrorKey.COMMON_VALIDATION_ERROR,
             error_params={'field': 'email'},
+            title='Custom Title',
         )
+        assert with_core_key.title == 'Custom Title'
         assert with_core_key.error_key == 'common.validation_error'
         assert type(with_core_key.error_key) is str
         assert with_core_key.error_params == {'field': 'email'}
@@ -57,10 +59,13 @@ class TestApiExceptions:
         )
         assert with_plain_str.error_key == 'module.plain_key'
 
+        unknown_status = GeneralException(message='weird', status_code=599)
+        assert unknown_status.title == 'Error'
+
     def test_invalid_input_defaults_and_error_metadata(self) -> None:
         exc = InvalidInput('bad input')
         assert exc.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert exc.status == ResponseStatus.INVALID_INPUT
+        assert exc.title == 'Bad Request'
         assert exc.error_key is None
         assert exc.error_params is None
 
@@ -70,8 +75,10 @@ class TestApiExceptions:
             error_key=CustomErrorKey.CUSTOM_FAILURE,
             error_params={'min_len': 8},
             headers={'X-Reason': 'validation'},
+            title='Invalid Field',
         )
         assert with_meta.status_code == http_status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert with_meta.title == 'Invalid Field'
         assert with_meta.error_key == 'custom.failure'
         assert with_meta.error_params == {'min_len': 8}
         assert with_meta.headers == {'X-Reason': 'validation'}
@@ -80,7 +87,7 @@ class TestApiExceptions:
         exc = NotFoundException()
         assert exc.message == 'The requested resource was not found.'
         assert exc.status_code == http_status.HTTP_404_NOT_FOUND
-        assert exc.status == ResponseStatus.NOT_FOUND_ERROR
+        assert exc.title == 'Not Found'
         assert exc.error_key == ErrorKey.COMMON_NOT_FOUND.value
         assert exc.error_params is None
 
@@ -88,7 +95,9 @@ class TestApiExceptions:
             message='Missing item',
             error_key='item.not_found',
             error_params={'id': 42},
+            title='Item Missing',
         )
+        assert custom.title == 'Item Missing'
         assert custom.error_key == 'item.not_found'
         assert custom.error_params == {'id': 42}
 
@@ -96,14 +105,40 @@ class TestApiExceptions:
         exc = NotAuthorizedException()
         assert exc.message == 'Not authorized'
         assert exc.status_code == http_status.HTTP_401_UNAUTHORIZED
-        assert exc.status == ResponseStatus.NOT_AUTHORIZED
+        assert exc.title == 'Unauthorized'
         assert exc.error_key == ErrorKey.COMMON_NOT_AUTHORIZED.value
         assert exc.headers == {'WWW-Authenticate': 'Bearer'}
+
+        merged = NotAuthorizedException(headers={'X-Custom': '1'})
+        assert merged.headers == {'X-Custom': '1', 'WWW-Authenticate': 'Bearer'}
+
+        preserved = NotAuthorizedException(headers={'www-authenticate': 'Bearer realm="api"', 'X-Custom': '1'})
+        assert preserved.headers == {'www-authenticate': 'Bearer realm="api"', 'X-Custom': '1'}
+
+    def test_conflict_exception_defaults(self) -> None:
+        exc = ConflictException()
+        assert exc.message == 'The request conflicts with the current state of the resource.'
+        assert exc.status_code == http_status.HTTP_409_CONFLICT
+        assert exc.title == 'Conflict'
+        assert exc.error_key == ErrorKey.COMMON_CONFLICT.value
+        assert exc.error_params is None
+
+        custom = ConflictException(
+            message='Email is already in use',
+            error_key=CustomErrorKey.CUSTOM_FAILURE,
+            error_params={'field': 'email'},
+            headers={'X-Conflict': 'email'},
+            title='Duplicate Resource',
+        )
+        assert custom.title == 'Duplicate Resource'
+        assert custom.error_key == 'custom.failure'
+        assert custom.error_params == {'field': 'email'}
+        assert custom.headers == {'X-Conflict': 'email'}
 
     def test_action_not_allowed_defaults(self) -> None:
         exc = ActionNotAllowed('Forbidden')
         assert exc.status_code == http_status.HTTP_403_FORBIDDEN
-        assert exc.status == ResponseStatus.ACTION_NOT_ALLOWED
+        assert exc.title == 'Forbidden'
         assert exc.error_key == ErrorKey.PERMISSION_ACTION_NOT_ALLOWED.value
         assert exc.error_params is None
 
@@ -111,7 +146,9 @@ class TestApiExceptions:
             'Denied',
             error_key=CustomErrorKey.CUSTOM_FAILURE,
             error_params={'limit': 5},
+            title='Policy Denied',
         )
+        assert custom.title == 'Policy Denied'
         assert custom.error_key == 'custom.failure'
         assert custom.error_params == {'limit': 5}
 
@@ -119,7 +156,7 @@ class TestApiExceptions:
         exc = RateLimitExceededException()
         assert exc.message == 'Too many requests. Please try again later.'
         assert exc.status_code == http_status.HTTP_429_TOO_MANY_REQUESTS
-        assert exc.status == ResponseStatus.RATE_LIMITED
+        assert exc.title == 'Too Many Requests'
         assert exc.error_key == ErrorKey.COMMON_RATE_LIMITED.value
         assert exc.headers is None
         assert exc.retry_after_seconds is None
@@ -152,5 +189,5 @@ class TestApiExceptions:
             await default_rate_limit_callback(request, response)
 
         assert exc_info.value.status_code == http_status.HTTP_429_TOO_MANY_REQUESTS
-        assert exc_info.value.status == ResponseStatus.RATE_LIMITED
+        assert exc_info.value.title == 'Too Many Requests'
         assert exc_info.value.error_key == ErrorKey.COMMON_RATE_LIMITED.value

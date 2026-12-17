@@ -11,7 +11,6 @@ from pydantic_core import to_json
 from redis.asyncio import Redis as AsyncRedis
 from redis.exceptions import RedisError
 
-from app.core.api import Response
 from app.core.deps import CacheServiceDep
 from app.core.services.cache import CacheServiceInterface, get_cache_service
 from app.core.services.cache.providers.redis.service import RedisCacheService
@@ -79,19 +78,16 @@ class TestRedisCacheService:
             assert f'cache:{key}' in stub.store
             assert await service.get(key) == value
 
-        # Pydantic Response with UUID and datetime
+        # Pydantic BaseModel with UUID and datetime
         item_id = uuid4()
         ts = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
-        payload = Response(data=SamplePayload(id=item_id, name='widget', created_at=ts))
+        payload = SamplePayload(id=item_id, name='widget', created_at=ts)
         await service.set('item:1', payload, ttl=30)
 
         decoded = await service.get('item:1')
-        assert decoded['code'] == 0
-        assert decoded['data']['id'] == str(item_id)
-        assert decoded['data']['name'] == 'widget'
-        assert Response[SamplePayload].model_validate(decoded).data == SamplePayload(
-            id=item_id, name='widget', created_at=ts
-        )
+        assert decoded['id'] == str(item_id)
+        assert decoded['name'] == 'widget'
+        assert SamplePayload.model_validate(decoded) == payload
 
     async def test_empty_key_prefix_produces_unprefixed_keys(self) -> None:
         stub = InMemoryRedisStub()
@@ -341,41 +337,38 @@ class TestCacheGetOrSet:
         service = RedisCacheService(redis_client=_as_redis(stub), key_prefix='cache', enabled=True)
         calls = 0
 
-        async def load_item() -> Response[ItemOut]:
+        async def load_item() -> ItemOut:
             nonlocal calls
             calls += 1
-            return Response(data=ItemOut(id=42, name=f'v{calls}'))
+            return ItemOut(id=42, name=f'v{calls}')
 
-        first = await service.get_or_set('items:42', ttl=60, factory=load_item, model=Response[ItemOut])
-        assert isinstance(first, Response)
-        assert isinstance(first.data, ItemOut)
-        assert first.data.name == 'v1'
+        first = await service.get_or_set('items:42', ttl=60, factory=load_item, model=ItemOut)
+        assert isinstance(first, ItemOut)
+        assert first.name == 'v1'
 
-        second = await service.get_or_set('items:42', ttl=60, factory=load_item, model=Response[ItemOut])
-        assert isinstance(second, Response)
-        assert isinstance(second.data, ItemOut)
-        assert second.data.name == 'v1'
+        second = await service.get_or_set('items:42', ttl=60, factory=load_item, model=ItemOut)
+        assert isinstance(second, ItemOut)
+        assert second.name == 'v1'
         assert calls == 1
 
         # Simulate incompatible cached JSON from an older schema version
-        stub.store['cache:items:42'] = to_json({'code': 0, 'data': {'unexpected': 'shape'}})
+        stub.store['cache:items:42'] = to_json({'unexpected': 'shape'})
         mock_logger = MagicMock()
         mock_logger.a_warning = AsyncMock()
 
         with patch('app.core.services.cache.providers.redis.service.get_log_service', return_value=mock_logger):
-            recovered = await service.get_or_set('items:42', ttl=60, factory=load_item, model=Response[ItemOut])
+            recovered = await service.get_or_set('items:42', ttl=60, factory=load_item, model=ItemOut)
 
         assert calls == 2
-        assert isinstance(recovered, Response)
-        assert isinstance(recovered.data, ItemOut)
-        assert recovered.data.name == 'v2'
+        assert isinstance(recovered, ItemOut)
+        assert recovered.name == 'v2'
         mock_logger.a_warning.assert_awaited_once()
         assert mock_logger.a_warning.await_args is not None
         assert mock_logger.a_warning.await_args.args[0] == 'cache_deserialization_failed'
 
         # Subsequent call hits the refreshed entry
-        third = await service.get_or_set('items:42', ttl=60, factory=load_item, model=Response[ItemOut])
-        assert third.data is not None and third.data.name == 'v2'
+        third = await service.get_or_set('items:42', ttl=60, factory=load_item, model=ItemOut)
+        assert third.name == 'v2'
         assert calls == 2
 
     @pytest.mark.parametrize('ttl', [0, -1, -60])
@@ -460,21 +453,21 @@ class TestCacheGetOrSet:
         async def get_item(
             item_id: int,
             service: Annotated[ItemService, Depends(get_item_service)],
-        ) -> Response[ItemOut]:
-            return Response(data=await service.get_item(item_id))
+        ) -> ItemOut:
+            return await service.get_item(item_id)
 
         @router.patch('/items/{item_id}')
         async def update_item(
             item_id: int,
             service: Annotated[ItemService, Depends(get_item_service)],
-        ) -> Response[ItemOut]:
-            return Response(data=await service.bump_item(item_id))
+        ) -> ItemOut:
+            return await service.bump_item(item_id)
 
         @router.post('/items/invalidate')
         async def invalidate_items(
             service: Annotated[ItemService, Depends(get_item_service)],
-        ) -> Response[int]:
-            return Response(data=await service.invalidate_all())
+        ) -> dict[str, int]:
+            return {'deleted': await service.invalidate_all()}
 
         test_app = FastAPI()
         test_app.include_router(router)
@@ -485,16 +478,16 @@ class TestCacheGetOrSet:
             r1 = await client.get('/items/1')
             r2 = await client.get('/items/1')
             assert r1.status_code == 200
-            assert r1.json() == r2.json() == {'code': 0, 'message': 'success', 'data': {'id': 1, 'name': 'item-1-v1'}}
+            assert r1.json() == r2.json() == {'id': 1, 'name': 'item-1-v1'}
             assert item_service_holder['svc'].reads == 1
 
             # Single-key invalidation on update
             upd = await client.patch('/items/1')
             assert upd.status_code == 200
-            assert upd.json()['data'] == {'id': 1, 'name': 'item-1-v2'}
+            assert upd.json() == {'id': 1, 'name': 'item-1-v2'}
 
             r3 = await client.get('/items/1')
-            assert r3.json()['data'] == {'id': 1, 'name': 'item-1-v2'}
+            assert r3.json() == {'id': 1, 'name': 'item-1-v2'}
             assert item_service_holder['svc'].reads == 2
 
             # Prefix invalidation across items
@@ -503,8 +496,8 @@ class TestCacheGetOrSet:
 
             inv = await client.post('/items/invalidate')
             assert inv.status_code == 200
-            assert inv.json()['data'] == 2
+            assert inv.json() == {'deleted': 2}
 
             r4 = await client.get('/items/1')
-            assert r4.json()['data'] == {'id': 1, 'name': 'item-1-v3'}
+            assert r4.json() == {'id': 1, 'name': 'item-1-v3'}
             assert item_service_holder['svc'].reads == 4

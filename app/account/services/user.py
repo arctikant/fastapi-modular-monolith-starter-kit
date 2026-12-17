@@ -7,7 +7,7 @@ from app.account.repositories.token import TokenRepository
 from app.account.repositories.user import UserRepository
 from app.account.schemas.user import UserUpdate, UserUpdateRequest
 from app.account.security import hash_password, verify_password
-from app.core.api import InvalidInput
+from app.core.api import ConflictException, InvalidInput
 from app.core.db import DatabaseIntegrityException, ListParams, PaginatedResult
 from app.core.services.events import EventsServiceInterface
 
@@ -49,11 +49,11 @@ class UserService:
             if user_data.email != user.email:
                 existing_by_email = await self._user_repo.get_by_email(user_data.email)
                 if existing_by_email and existing_by_email.id != user.id:
-                    raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
+                    raise ConflictException('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
 
                 existing_by_pending = await self._user_repo.get_by_pending_email(user_data.email)
                 if existing_by_pending and existing_by_pending.id != user.id:
-                    raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
+                    raise ConflictException('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
 
                 target_pending_email = user_data.email
                 update_fields['pending_email'] = user_data.email
@@ -66,7 +66,7 @@ class UserService:
             if user_data.username != user.username:
                 existing_by_username = await self._user_repo.get_by_username(user_data.username)
                 if existing_by_username and existing_by_username.id != user.id:
-                    raise InvalidInput('Username is already in use', error_key=AccountErrorKey.USERNAME_IN_USE)
+                    raise ConflictException('Username is already in use', error_key=AccountErrorKey.USERNAME_IN_USE)
             update_fields['username'] = user_data.username
 
         if user_data.password:
@@ -86,8 +86,8 @@ class UserService:
             await self._user_repo.commit()
         except DatabaseIntegrityException:
             if user_data.username and not email_updated:
-                raise InvalidInput('Username is already in use', error_key=AccountErrorKey.USERNAME_IN_USE)
-            raise InvalidInput('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
+                raise ConflictException('Username is already in use', error_key=AccountErrorKey.USERNAME_IN_USE)
+            raise ConflictException('Email is already in use', error_key=AccountErrorKey.EMAIL_IN_USE)
 
         if send_verification_email and target_pending_email and self._auth_service:
             await self._auth_service.send_email_change_verification(user=result, new_email=target_pending_email)

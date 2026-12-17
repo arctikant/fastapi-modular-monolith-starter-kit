@@ -9,13 +9,13 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases from `a
   - **Synchronous (stage in session):** `create(schema)`, `update(model, schema)`, `save(model)`.
   - **Async (execute on DB):** `get(...)`, `first(...)`, `exists(...)`, `count(...)`, `get_list(...)`, `get_paginated_list(...)`, `delete(...)`, `delete_all(...)`, `refresh(...)`, `flush()`, `commit()`.
 - **`exclude_unset=True` & DB exceptions:** `BaseRepository.create()` and `update()` dump schemas via `model_dump(exclude_unset=True)` (omitted fields keep defaults/existing values; explicit `None` clears nullable columns natively). `commit()` raises `DatabaseIntegrityException` on `IntegrityError` and `DatabaseException` on other `SQLAlchemyError`s (both preserve `__cause__`).
-- **Eager loading & pagination:** Pass typed SQLAlchemy loader options (`options=[selectinload(Model.rel)]`) to `get_paginated_list(params=...)` (or call standalone `paginate(db, query, params, order_by=..., options=..., unique=...)` from `app.core.db` for custom queries) to return `PaginatedResult[Model]`, and convert at the route or gateway boundary with `.to_schema(MyDTO)` (`PaginatedResult[MyDTO]`). Avoid `joinedload` on paginated 1-to-many collections (`selectinload` is preferred; pass `unique=True` if `joinedload` is used on `get`/`first`/`get_list`). Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
+- **Eager loading & pagination:** Pass typed SQLAlchemy loader options (`options=[selectinload(Model.rel)]`) to `get_paginated_list(params=...)` (or call standalone `paginate(db, query, params, order_by=..., options=..., unique=...)` from `app.core.db` for custom queries) to return `PaginatedResult[Model]`, and convert at the gateway boundary with `.to_schema(MyDTO)` (`PaginatedResult[MyDTO]`). Avoid `joinedload` on paginated 1-to-many collections (`selectinload` is preferred; pass `unique=True` if `joinedload` is used on `get`/`first`/`get_list`). Set `search_fields = ('col1', 'col2')` on the repository subclass to enable `params.search`.
 
 ## List Endpoints (`app.core.api.ListQuery`)
 
 1. Subclass `ListQuery` (`app.core.api`), declare `_sortable_fields = frozenset({...})` and typed optional filter fields (`app/account/schemas/user.py`).
 2. Inject `query: Annotated[MyListQuery, Query()]` on the route and pass `query.to_list_params()` to the service.
-3. Return `PaginatedResponse(data=result.items, meta=ResponseMeta(pagination=result.pagination))` (see `app/account/routes/v1/users.py`).
+3. Return `PaginatedResponse[MyResponse](items=[MyResponse.model_validate(item) for item in result.items], pagination=result.pagination)` directly (see `app/account/routes/v1/users.py`).
 
 ## Rate Limiting & Caching
 
@@ -25,8 +25,9 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases from `a
 ## Exceptions & Error Keys (`app.core.api`)
 
 - Raise `GeneralException` subclasses handled by `app/core/exception_handlers.py`:
-  - `InvalidInput` (default `400`), `NotFoundException` (`404`), `NotAuthorizedException` (`401`), `RateLimitExceededException` (`429`), or `ActionNotAllowed` (`403`).
-- Pass a module-owned `StrEnum` (e.g., `AccountErrorKey`, `FileErrorKey`, `JobErrorKey`) or core `ErrorKey` (`app/core/api/error_keys.py`) plus optional `error_params` and `headers`. Never raise raw `fastapi.HTTPException`.
+  - `InvalidInput` (default `400`), `NotFoundException` (`404`), `NotAuthorizedException` (`401`), `ConflictException` (`409`), `RateLimitExceededException` (`429`), or `ActionNotAllowed` (`403`).
+- Pass a module-owned `StrEnum` (e.g., `AccountErrorKey`, `FileErrorKey`, `JobErrorKey`) or core `ErrorKey` (`app/core/api/error_keys.py`) plus optional `error_params`, `headers`, and `title`. Never raise raw `fastapi.HTTPException`.
+- All error handlers serialize RFC 9457 `ProblemDetail` (`Content-Type: application/problem+json` / `PROBLEM_MEDIA_TYPE`) with `type` (`urn:problem:<error_key>` or `about:blank`), `title`, `status`, `detail`, `instance`, and sanitized `errors` (`ValidationErrorDetail` without raw `input`). `configure_problem_openapi(app)` updates OpenAPI `422` schemas to `ProblemDetail`; use `responses=problem_responses(401, 404)` on routes/routers to document additional error statuses cleanly.
 
 ## Domain Events & Listeners
 

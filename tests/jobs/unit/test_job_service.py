@@ -95,6 +95,7 @@ class TestJobService:
             error_params={'retry_count': 3},
         )
         assert failed_with_enum is not None
+        assert JobErrorKey.ENQUEUE_FAILED.value == 'job.enqueue_failed'
         assert failed_with_enum.meta['error_key'] == JobErrorKey.ENQUEUE_FAILED.value
         assert failed_with_enum.meta['error_params'] == {'retry_count': 3}
 
