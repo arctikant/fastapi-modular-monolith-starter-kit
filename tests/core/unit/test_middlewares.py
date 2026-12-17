@@ -277,7 +277,7 @@ class TestLoggingMiddleware:
             await send({'type': 'http.response.body', 'body': b'part1', 'more_body': True})
             clock = 1.015
             await send({'type': 'http.response.body', 'body': b'part2', 'more_body': False})
-            # Simulate EventHandlerASGIMiddleware._process_events() running after body completion.
+            # Simulate post-response work (e.g., BackgroundTasks) running after body completion.
             clock = 1.5
 
         async def dummy_receive() -> dict[str, Any]:

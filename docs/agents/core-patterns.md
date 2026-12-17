@@ -1,6 +1,6 @@
 # Guide: Core Infrastructure Patterns
 
-Reference for built-in capabilities under `app/core/`. Import DI aliases and decorators from `app.core.deps` unless noted otherwise.
+Reference for built-in capabilities under `app/core/`. Import DI aliases from `app.core.deps` unless noted otherwise.
 
 ## Database & `BaseRepository` (`app.core.db`)
 
@@ -30,9 +30,9 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 
 ## Domain Events & Listeners
 
-- **Define event:** Subclass `BaseEvent` (`app.core.services.events`) with `__event_name__ = '<domain>_<event>'` (see `app/account/events.py`).
-- **Dispatch:** Inject `EventsServiceDep` and call `events_service.dispatch(MyEvent(...))` (synchronous call, typically right after `await repo.commit()`).
-- **Listen:** Decorate async handlers in `app/<mod>/listeners.py` with `@listener(MyEvent)` receiving `ListenedEvent(name, data)` (`app.core.services.events`). Import the module's `listeners` in `app/core/listeners.py`.
+- **Define event:** Subclass immutable `BaseEvent` (`app.core.services.events`, `frozen=True`, auto `event_id: UUID` & UTC `occurred_at: datetime`) with `__event_name__: ClassVar[str] = '<domain>_<event>'` without whitespace (see `app/account/events.py`).
+- **Dispatch:** Inject `EventsServiceDep` (or call `get_events_service()` from `app.core.services.events` in workers/scripts) and call `await events_service.dispatch(MyEvent(...))` right after `await repo.commit()`. Works identically across HTTP, Taskiq workers, tests, and standalone scripts (scripts expecting listeners to run must import `app.core.listeners` explicitly).
+- **Listen:** Decorate typed `async def` handlers in `app/<mod>/listeners.py` with `@listener(MyEvent)` receiving `event: MyEvent` directly (`app.core.services.events`). `dispatch()` executes listeners inline and sequentially before the HTTP response returns (logging `event_listener_failed` with per-listener isolation outside `testing`, raising in `testing`, and never swallowing `asyncio.CancelledError`) — keep listeners fast and delegate slow/external/retriable work to Taskiq (`await my_task.kiq(...)`). Listeners run outside FastAPI DI (if DB access is needed, open a short-lived `async_session()` + `build_*_service(session)`). Import the module's `listeners` in `app/core/listeners.py` (loaded by `app/main.py` and `queue_worker` via `app.core.tasks app.core.listeners`).
 
 ## Queue Tasks & Cron Scheduling
 
@@ -45,7 +45,7 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases and dec
 ## Persistent Background Jobs (`app.jobs`)
 
 - Define job type IDs in your module's `enums.py` (`IntEnum` / `int`). `JobErrorKey` lives in `app.jobs` (`app/jobs/enums.py`).
-- Start a tracked job from an endpoint/listener (or a service receiving an injected `enqueue` callback) via `JobServiceDep` (imported from `app.jobs`): `await job_service.start_job(user_id=user.id, type_id=MyJobType.MY_JOB, enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...), meta={...})`. This persists a `PENDING` row in `jobs_tasks`, passes `job.id` to `enqueue`, and marks `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
+- Start a tracked job from an endpoint via `JobServiceDep` (imported from `app.jobs`), or from a listener/worker via `async with async_session() as session: job_service = build_job_service(session)`: `await job_service.start_job(user_id=user.id, type_id=MyJobType.MY_JOB, enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...), meta={...})`. This persists a `PENDING` row in `jobs_tasks`, passes `job.id` to `enqueue`, and marks `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
 - Inside the worker task, import `build_job_service(session)` from `app.jobs` and call `mark_running(job_id, meta_patch=...)`, `update_progress(job_id, meta_patch=...)`, `mark_completed(...)`, `mark_failed(job_id, error=..., error_key=..., error_params=...)`, or `mark_cancelled(...)`.
 - Polling endpoint `GET /api/v1/jobs/{external_id}` (`app/jobs/routes.py`) uses `ActiveUser` (`app.account`) and stores `jobs_tasks.user_id` as an opaque integer without a cross-module FK or ORM relationship.
 

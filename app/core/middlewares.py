@@ -53,7 +53,7 @@ class LoggingMiddleware:
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
             if msg_type == 'http.response.body' and not message.get('more_body', False) and finished_at is None:
-                # Capture client-perceived latency before post-response work (e.g., event listeners).
+                # Capture client-perceived latency before post-response work (e.g., BackgroundTasks).
                 finished_at = time.perf_counter()
 
         with logger.bind_context(request_id=request_id):

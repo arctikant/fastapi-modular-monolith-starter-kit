@@ -44,7 +44,7 @@ app/<module>/
 - **Services (`services/`):**
   - Constructor-inject repositories and core interfaces (`EventsServiceInterface`, `MailServiceInterface`, `StorageServiceInterface`, etc.) — see `app/account/services/user.py`.
   - Never accept raw HTTP `Request` objects or raise raw `HTTPException`; raise `GeneralException` subclasses (`app.core.api`) with a module-owned `<Module>ErrorKey(StrEnum)` (or core `ErrorKey` for shared errors).
-  - Stage writes via synchronous `repo.create(...)` / `repo.update(...)` / `repo.save(...)`, finish with `await repo.commit()`, then dispatch domain events via `self._events.dispatch(...)`.
+  - Stage writes via synchronous `repo.create(...)` / `repo.update(...)` / `repo.save(...)`, finish with `await repo.commit()`, then dispatch domain events via `await self._events.dispatch(...)`.
   - Services must never import `tasks.py` (enforced by `import-linter`). Trigger background tasks from `routes`, from `listeners.py` reacting to a `BaseEvent`, or via Dependency Inversion (pass an `enqueue` callable/`Protocol` from routes/composition root; keep `deps.py` free of `tasks` imports when `tasks.py` imports `build_*_service` from `deps.py`).
 - **Policies (`policies/`):**
   - Place authorization/ownership checks in `app/<module>/policies/<resource>.py` taking `ActiveUser` (`ActiveUserDep` inside `app/account/`, plus loaded entity or ID when needed) and raising `ActionNotAllowed` (`app.core.api`).

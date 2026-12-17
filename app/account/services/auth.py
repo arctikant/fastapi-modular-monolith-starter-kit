@@ -117,7 +117,7 @@ class AuthService:
         await self._send_verification_email(user=user)
 
         # Dispatch event
-        self._events.dispatch(UserCreated(**user.to_dict()))
+        await self._events.dispatch(UserCreated(id=user.id, email=user.email, username=user.username))
 
         return user
 

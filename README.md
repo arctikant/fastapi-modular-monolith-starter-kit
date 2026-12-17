@@ -99,7 +99,7 @@ app/
 │   ├── db/                      # BaseModel, SoftDeleteMixin, BaseRepository, async session
 │   ├── queue/                   # Taskiq broker, scheduler, lifecycle & worker shutdown setup
 │   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, storage)
-│   ├── deps.py                  # Core DI aliases & decorators (DBSessionDep, CacheServiceDep, @listener, etc.)
+│   ├── deps.py                  # Core DI aliases & logger singleton (DBSessionDep, CacheServiceDep, EventsServiceDep, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── listeners.py             # Central import point for module event listeners
 │   ├── middlewares.py           # Request logging middleware
@@ -408,31 +408,32 @@ Another benefit of the Gateway boundary is microservice readiness: if a module i
 
 ## Services
 
-### Events service: Async cross-module communication
+### Events service: Typed async cross-module communication
 
 **Used:**
 
-- Event dispatching/handling: [fastapi-events](https://github.com/melvinkcx/fastapi-events)
+- First-party typed async in-process bus: `InProcessEventsService` (`app/core/services/events/providers/in_process/service.py`)
 
 **Key Notes:**
 
-- Place Events in `events.py` and Listeners in `listeners.py` within each module.
-- Use the `@listener` decorator from `app.core.deps` to register an event listener.
-- Import all module `listeners.py` files in `app/core/listeners.py` so listeners are registered on startup.
-- Use `EventsServiceDep` from `app.core.deps` to inject an `app.core.services.events.EventsServiceInterface` instance via FastAPI DI.
-- Define events by subclassing `app.core.services.events.BaseEvent` (which inherits from Pydantic `BaseModel`).
+- Place Events in `events.py` and async Listeners (`async def`) in `listeners.py` within each module.
+- Define events by subclassing `app.core.services.events.BaseEvent` (immutable Pydantic `BaseModel` with `frozen=True`, auto-generated `event_id: UUID` and UTC `occurred_at: datetime`, and a non-empty `__event_name__: ClassVar[str]` without whitespace).
+- Use the typed `@listener(MyEvent)` decorator from `app.core.services.events` to register an async handler receiving the exact `MyEvent` instance directly (`Callable[[E], Awaitable[None]]`).
+- Import all module `listeners.py` files in `app/core/listeners.py` — loaded on startup by `app/main.py` (and tests) as well as the Taskiq `queue_worker` (`app.core.tasks app.core.listeners`), while standalone CLI scripts that expect listeners to run must import `app.core.listeners` explicitly.
+- Use `EventsServiceDep` from `app.core.deps` (or `get_events_service()` from `app.core.services.events` in workers/scripts) and call `await events_service.dispatch(MyEvent(...))` post-commit.
+- `await events_service.dispatch(...)` executes listeners **inline and sequentially before the HTTP response returns** (logging `event_listener_failed` with per-listener error isolation outside `testing`, raising on failure in `testing`, and never swallowing `asyncio.CancelledError`). Keep listeners fast and offload slow, external, or retriable work to Taskiq via `await my_task.kiq(...)`. Listeners run **outside FastAPI DI** (never share the caller's session — open a short-lived `async_session()` + `build_*_service(session)` only when DB access is needed).
 
-The Events service wraps `fastapi-events`, whose API closely matches this pattern, while leaving room to swap providers if needed.
-
-Events and Listeners enable decoupled, asynchronous communication between modules—one module dispatches an event and any other module can react to it independently. In practice, combining async Events with sync Gateways gives the cleanest balance for real-world applications.
-
-This pattern also eases any future move to external message brokers (RabbitMQ, Redis Streams, or Kafka) if modules are split into standalone services.
+`InProcessEventsService` keeps the contract clean (`EventsServiceInterface`, `BaseEvent` with `event_id` / `occurred_at`, and `resolve_event_type()`) so adding a **transactional outbox** or swapping in an **external message broker** (RabbitMQ, Redis Streams, or Kafka) later requires no changes to existing `BaseEvent` models or `@listener` handlers.
 
 Example Event:
 
 ```python
+from typing import ClassVar
+from pydantic import EmailStr
+from app.core.services.events import BaseEvent
+
 class UserCreated(BaseEvent):
-    __event_name__ = 'user_created'
+    __event_name__: ClassVar[str] = 'user_created'
 
     id: int
     email: EmailStr
@@ -442,29 +443,24 @@ class UserCreated(BaseEvent):
 Example Listener using `@listener`:
 
 ```python
+from app.account import UserCreated
+from app.core.services.events import listener
+
 @listener(UserCreated)
-async def user_created_listener(event: ListenedEvent) -> None:
-    print(event)
-```
-
-Each listener receives an `app.core.services.events.ListenedEvent` dataclass containing the event name and payload:
-
-```python
-@dataclass
-class ListenedEvent:
-    name: str
-    data: Any
+async def user_created_listener(event: UserCreated) -> None:
+    ...
 ```
 
 Dispatching an event with `EventsServiceDep`:
 
 ```python
+from app.account import UserCreated
 from app.core.deps import EventsServiceDep
 
-@router.get('/')
-async def index(events_service: EventsServiceDep) -> Response:
+@router.post('/users')
+async def create_user(events_service: EventsServiceDep) -> Response:
     ...
-    events_service.dispatch(UserCreated(**user.to_dict()))
+    await events_service.dispatch(UserCreated(id=user.id, email=user.email, username=user.username))
     ...
 ```
 
@@ -568,7 +564,7 @@ To keep dependencies strictly acyclic as your codebase grows, use these three st
 1. **Entrypoint Dispatch (`routes -> tasks` & `routes -> services`) — for user-triggered async jobs:**
    The HTTP route validates input, coordinates state via a service, and enqueues the task directly (`await my_task.kiq(...)`), or passes an `enqueue` callback into `job_service.start_job(..., enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...))` (see `app/jobs/service.py`).
 2. **Domain Events (`service -> BaseEvent -> listeners -> tasks`) — for post-commit business side effects:**
-   The domain service commits its transaction and dispatches a `BaseEvent` via `EventsServiceDep` (for example, `OrderPaid`). A handler in `listeners.py` (entrypoint layer) subscribes to the event and calls `await generate_invoice_task.kiq(...)`, keeping services 100% ignorant of queues.
+   The domain service commits its transaction and dispatches a `BaseEvent` via `EventsServiceDep` (`await self._events.dispatch(OrderPaid(...))`). An async handler in `listeners.py` (entrypoint layer) subscribes to the typed event (`@listener(OrderPaid)`) and calls `await generate_invoice_task.kiq(...)`, keeping services 100% ignorant of queues.
 3. **Dependency Inversion at the Composition Root (`Protocol` / callable injection) — for reusable infrastructure ports like `MailService`:**
    When a shared service contract genuinely includes `.queue()`, define the typed `Protocol` once in the package's shared contracts module (`EnqueueEmailFn` in `app/core/services/mail/base_service.py`) instead of inside a provider or per caller. Keep `tasks.py` depending strictly downward on `service.py` (`send_email_task` -> `AioSmtpLibMailService.send_raw(...)`), and wire them together at the composition root (`app/core/services/mail/service.py` passing `enqueue=send_email_task.kiq`). If a domain module grows to multiple services triggering several internal tasks, group the enqueue methods into one shared `<Module>TaskDispatcher` `Protocol` (e.g., in `ports.py`, implemented in `tasks.py`) rather than repeating per-task callbacks across services.
 

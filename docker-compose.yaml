@@ -56,7 +56,7 @@ services:
     volumes:
       - .:/app
     stop_grace_period: 30s
-    command: taskiq worker --max-async-tasks 15 --wait-tasks-timeout 20 app.core.queue:broker app.core.tasks
+    command: taskiq worker --max-async-tasks 15 --wait-tasks-timeout 20 app.core.queue:broker app.core.tasks app.core.listeners
     networks:
       - app-network
 

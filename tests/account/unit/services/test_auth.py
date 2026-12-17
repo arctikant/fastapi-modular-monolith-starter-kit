@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from faker import Faker
@@ -21,6 +21,7 @@ from app.account.schemas.user import UserCreateRequest
 from app.account.services.auth import AuthService
 from app.core.api import ActionNotAllowed, InvalidInput, NotAuthorizedException
 from app.core.configs import app_config
+from app.core.services.events import EventsServiceInterface
 from app.core.services.mail import EmailData
 from tests.factories.user import UserFactory
 
@@ -33,11 +34,13 @@ class TestAuthService:
         return AsyncMock()
 
     @pytest.fixture
-    def mock_event_service(self) -> Mock:
-        return Mock()
+    def mock_event_service(self) -> AsyncMock:
+        return AsyncMock(spec=EventsServiceInterface)
 
     @pytest.fixture
-    def auth_service(self, db: AsyncSession, mock_mail_service: AsyncMock, mock_event_service: Mock) -> AuthService:
+    def auth_service(
+        self, db: AsyncSession, mock_mail_service: AsyncMock, mock_event_service: AsyncMock
+    ) -> AuthService:
         return AuthService(
             user_repo=get_user_repository(db),
             token_repo=get_token_repository(db),
@@ -154,7 +157,7 @@ class TestAuthService:
         db: AsyncSession,
         faker: Faker,
         mock_mail_service: AsyncMock,
-        mock_event_service: Mock,
+        mock_event_service: AsyncMock,
     ) -> None:
         user_data = UserCreateRequest(
             username=faker.name(),
@@ -177,8 +180,8 @@ class TestAuthService:
         assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
 
         # Check event dispatching
-        mock_event_service.dispatch.assert_called_once()
-        event_arg = mock_event_service.dispatch.call_args[0][0]
+        mock_event_service.dispatch.assert_awaited_once()
+        event_arg = mock_event_service.dispatch.await_args[0][0]
 
         assert isinstance(event_arg, UserCreated)
         assert event_arg.email == user_data.email

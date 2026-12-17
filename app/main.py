@@ -2,8 +2,6 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import redis.asyncio as redis
 from fastapi import FastAPI
-from fastapi_events.handlers.local import local_handler
-from fastapi_events.middleware import EventHandlerASGIMiddleware
 from starlette.middleware.cors import CORSMiddleware
 
 # This import is necessary to proper loading of listeners
@@ -55,10 +53,7 @@ app = FastAPI(
 
 # Register middlewares (LIFO: first added is innermost, last added is outermost)
 
-# Registering events local handler (innermost so listeners inherit bound logging context)
-app.add_middleware(EventHandlerASGIMiddleware, handlers=[local_handler])
-
-# API requests logging
+# API requests logging (innermost)
 app.add_middleware(LoggingMiddleware)
 
 # Set all CORS enabled origins (outermost)

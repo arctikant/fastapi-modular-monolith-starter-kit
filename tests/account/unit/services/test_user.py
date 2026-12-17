@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from app.account.services.auth import AuthService
 from app.account.services.user import UserService
 from app.core.api import InvalidInput
 from app.core.db import DatabaseException, ListParams, PaginatedResult, Pagination
+from app.core.services.events import EventsServiceInterface
 from tests.account.factories.token import TokenFactory
 from tests.factories.user import UserFactory
 
@@ -24,11 +25,11 @@ class TestUserService:
     # Fixtures
 
     @pytest.fixture
-    def mock_event_service(self) -> Mock:
-        return Mock()
+    def mock_event_service(self) -> AsyncMock:
+        return AsyncMock(spec=EventsServiceInterface)
 
     @pytest.fixture
-    def user_service(self, db: AsyncSession, mock_event_service: Mock) -> UserService:
+    def user_service(self, db: AsyncSession, mock_event_service: AsyncMock) -> UserService:
         return UserService(
             user_repo=get_user_repository(db),
             token_repo=get_token_repository(db),
@@ -178,7 +179,7 @@ class TestUserService:
         await user_service.resend_email_verification(user)
         auth_service.resend_pending_email_verification.assert_awaited_once_with(user)
 
-    async def test_delete(self, db: AsyncSession, user_service: UserService, mock_event_service: Mock) -> None:
+    async def test_delete(self, db: AsyncSession, user_service: UserService, mock_event_service: AsyncMock) -> None:
         token = await TokenFactory.create(user=await UserFactory.create())
 
         with pytest.raises(InvalidInput, match='Either user_id or user must be provided'):
@@ -200,5 +201,5 @@ class TestUserService:
 
         assert deleted_user and deleted_user.is_deleted()
         assert deleted_token.scalar_one() == 0
-        assert mock_event_service.dispatch.call_count == 2
-        assert isinstance(mock_event_service.dispatch.call_args[0][0], UserDeleted)
+        assert mock_event_service.dispatch.await_count == 2
+        assert isinstance(mock_event_service.dispatch.await_args[0][0], UserDeleted)

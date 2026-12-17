@@ -107,4 +107,4 @@ class UserService:
         await self._user_repo.delete(model_id=user_id, model=user)
         await self._user_repo.commit()
 
-        self._events.dispatch(UserDeleted(id=user_id))
+        await self._events.dispatch(UserDeleted(id=user_id))

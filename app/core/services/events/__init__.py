@@ -1,11 +1,11 @@
 from app.core.services.events.base_event import BaseEvent
-from app.core.services.events.base_service import EventsServiceInterface, ListenedEvent
-from app.core.services.events.service import get_events_service, get_listener_decorator
+from app.core.services.events.base_service import EventHandler, EventsServiceInterface
+from app.core.services.events.service import get_events_service, listener
 
 __all__ = [
-    'EventsServiceInterface',
-    'ListenedEvent',
     'BaseEvent',
-    'get_listener_decorator',
+    'EventHandler',
+    'EventsServiceInterface',
     'get_events_service',
+    'listener',
 ]
