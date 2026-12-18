@@ -1,8 +1,20 @@
+import pytest
 from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
 from httpx import ASGITransport, AsyncClient
+from pyrate_limiter import Duration
 
-from app.core.api import ConfigurableRateLimiter
-from app.core.api.controlled_rate_limiter import client_ip_identifier
+from app.core.api import ConfigurableRateLimiter, RateLimitPreset, RateLimitRule
+from app.core.api.controlled_rate_limiter import RedisBucketFactory, client_ip_identifier
+from app.core.configs import app_config
+from app.main import app as main_app
+
+
+def _has_rate_limiter(dependant: Dependant) -> bool:
+    if isinstance(dependant.call, ConfigurableRateLimiter):
+        return True
+    return any(_has_rate_limiter(sub) for sub in dependant.dependencies)
 
 
 class TestClientIpIdentifier:
@@ -118,3 +130,75 @@ class TestConfigurableRateLimiter:
     def test_defaults_to_client_ip_identifier(self) -> None:
         limiter = ConfigurableRateLimiter(times=5, seconds=60)
         assert limiter.identifier is client_ip_identifier
+
+    @pytest.mark.parametrize(
+        ('preset', 'expected_times', 'expected_seconds'),
+        [
+            (RateLimitPreset.STRICT, 5, 60),
+            (RateLimitPreset.AUTH, 10, 60),
+            (RateLimitPreset.WRITE, 30, 60),
+            (RateLimitPreset.READ, 60, 60),
+        ],
+    )
+    def test_presets_have_expected_rules_and_create_distinct_limiters(
+        self,
+        preset: RateLimitPreset,
+        expected_times: int,
+        expected_seconds: int,
+    ) -> None:
+        assert isinstance(preset.value, RateLimitRule)
+        assert preset.value == RateLimitRule(times=expected_times, seconds=expected_seconds)
+
+        limiter_a = ConfigurableRateLimiter.from_preset(preset)
+        limiter_b = ConfigurableRateLimiter.from_preset(preset)
+
+        assert limiter_a is not limiter_b
+        assert limiter_a.identifier is client_ip_identifier
+        bucket_factory = limiter_a.limiter.bucket_factory
+        assert isinstance(bucket_factory, RedisBucketFactory)
+        assert len(bucket_factory._rates) == 1
+        rate = bucket_factory._rates[0]
+        assert rate.limit == expected_times
+        assert rate.interval == expected_seconds * Duration.SECOND.value
+
+    def test_from_preset_accepts_custom_identifier_callback_and_blocking(self) -> None:
+        async def custom_identifier(_request: Request) -> str:
+            return 'custom'
+
+        async def custom_callback(_request: Request, _response: object) -> None:
+            return None
+
+        limiter = ConfigurableRateLimiter.from_preset(
+            RateLimitPreset.AUTH,
+            identifier=custom_identifier,
+            callback=custom_callback,
+            blocking=True,
+        )
+
+        assert limiter.identifier is custom_identifier
+        assert limiter.callback is custom_callback
+        assert limiter.blocking is True
+
+    def test_all_v1_api_routes_have_rate_limiter(self) -> None:
+        api_prefix = app_config.API_V1_STR.rstrip('/')
+        exempt: frozenset[tuple[str, str]] = frozenset()
+        checked = 0
+        missing: list[tuple[tuple[str, ...], str]] = []
+
+        for route_ctx in iter_route_contexts(main_app.routes):
+            if not isinstance(route_ctx.original_route, APIRoute):
+                continue
+            path = route_ctx.path or ''
+            if path != api_prefix and not path.startswith(f'{api_prefix}/'):
+                continue
+
+            methods = tuple(sorted(route_ctx.methods or ()))
+            if methods and all((method, path) in exempt for method in methods):
+                continue
+
+            checked += 1
+            if not _has_rate_limiter(route_ctx.dependant):
+                missing.append((methods, path))
+
+        assert checked > 0
+        assert missing == [], f'Routes under {app_config.API_V1_STR} missing ConfigurableRateLimiter: {missing}'

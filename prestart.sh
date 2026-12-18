@@ -1,7 +1,8 @@
-#! /usr/bin/env bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Let the DB start
-python ./app/backend_pre_start.py
+# Wait for the DB to be ready
+python -m app.backend_pre_start
 
 # Run migrations
 alembic upgrade head

@@ -17,9 +17,10 @@ Reference for built-in capabilities under `app/core/`. Import DI aliases from `a
 2. Inject `query: Annotated[MyListQuery, Query()]` on the route and pass `query.to_list_params()` to the service.
 3. Return `PaginatedResponse[MyResponse](items=[MyResponse.model_validate(item) for item in result.items], pagination=result.pagination)` directly (see `app/account/routes/v1/users.py`).
 
-## Rate Limiting & Caching
+## Health Probes, Rate Limiting & Caching
 
-- **Rate limiter:** Attach `Depends(ConfigurableRateLimiter(times=..., seconds=...))` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`). Keys on `request.client.host`, HTTP method, and matched route template (ignoring raw `X-Forwarded-For`), so deployments behind a reverse proxy must configure `FORWARDED_ALLOW_IPS` for Uvicorn.
+- **Health & readiness probes:** Root-mounted `health_router` (`app/core/health.py`) exposes unauthenticated, non-rate-limited `GET /health` (liveness, no external I/O) and `GET /ready` (concurrent PostgreSQL + Redis ping checks with 2s timeouts, returning `200`/`503`, `Cache-Control: no-store`, and no raw exception details in responses). `LoggingMiddleware` skips success (`< 400`) access logs for `/health` and `/ready` while preserving `X-Request-ID` and logging `503`/error probes. Because `/ready` is unauthenticated/unthrottled and hits PostgreSQL and Redis directly, production reverse proxies/ingress must restrict `/ready` (and optionally `/health`) to internal/cluster networks.
+- **Rate limiter:** Attach `Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.<TIER>))` (presets: `STRICT` 5/60s, `AUTH` 10/60s, `WRITE` 30/60s, `READ` 60/60s) or custom `ConfigurableRateLimiter(times=..., seconds=...)` to a router or route (`app.core.api`). Controlled by `RATE_LIMITER_ENABLED` (disabled in `.test.env`). Keys on `request.client.host`, HTTP method, and matched route template (ignoring raw `X-Forwarded-For`), so deployments behind a reverse proxy must configure `FORWARDED_ALLOW_IPS` for Uvicorn.
 - **Caching:** Inject `CacheServiceDep` (`get(key, default=None, model=...)`, `set(key, value, ttl=...)`, `get_or_set(key, ttl=..., factory=..., model=...)`, `delete(key)`, `delete_by_prefix(prefix)`, `exists(key)`) into services/routes, or call `get_cache_service()` from `app.core.services.cache` in Taskiq workers/scripts. Controlled by `CACHE_ENABLED` (disabled in `.test.env`) and `CACHE_KEY_PREFIX`.
 
 ## Exceptions & Error Keys (`app.core.api`)

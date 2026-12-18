@@ -1,4 +1,4 @@
-from app.core.api.controlled_rate_limiter import ConfigurableRateLimiter
+from app.core.api.controlled_rate_limiter import ConfigurableRateLimiter, RateLimitPreset, RateLimitRule
 from app.core.api.error_keys import ErrorKey
 from app.core.api.exceptions import (
     ActionNotAllowed,
@@ -35,6 +35,8 @@ __all__ = [
     'PaginatedResponse',
     'ProblemDetail',
     'RateLimitExceededException',
+    'RateLimitPreset',
+    'RateLimitRule',
     'ValidationErrorDetail',
     'configure_problem_openapi',
     'problem_responses',

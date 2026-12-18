@@ -443,3 +443,44 @@ class TestLoggingMiddleware:
         assert info_kwargs['path'] == '/crash'
 
         mock_exc.assert_awaited_once_with('unhandled_exception', request_id=header_request_id)
+
+    @pytest.mark.parametrize('probe_path', ['/health', '/ready'])
+    async def test_quiet_probe_paths_skip_success_access_log(self, probe_path: str) -> None:
+        test_app = FastAPI()
+        test_app.add_middleware(LoggingMiddleware)
+        seen_ids: list[str] = []
+
+        @test_app.get(probe_path)
+        async def probe(request: Request) -> dict[str, str]:
+            seen_ids.append(request.state.request_id)
+            return {'status': 'ok'}
+
+        with patch.object(middlewares.logger, 'info', new_callable=Mock) as mock_log:
+            async with AsyncClient(transport=ASGITransport(app=test_app), base_url='http://test') as client:
+                response = await client.get(probe_path)
+
+        assert response.status_code == 200
+        header_request_id = response.headers['X-Request-ID']
+        assert str(uuid.UUID(header_request_id)) == header_request_id
+        assert seen_ids == [header_request_id]
+        mock_log.assert_not_called()
+
+    async def test_quiet_probe_path_logs_when_status_is_503(self) -> None:
+        from fastapi.responses import JSONResponse
+
+        test_app = FastAPI()
+        test_app.add_middleware(LoggingMiddleware)
+
+        @test_app.get('/ready')
+        async def failing_ready() -> JSONResponse:
+            return JSONResponse({'status': 'error'}, status_code=503)
+
+        with patch.object(middlewares.logger, 'info', new_callable=Mock) as mock_log:
+            async with AsyncClient(transport=ASGITransport(app=test_app), base_url='http://test') as client:
+                response = await client.get('/ready')
+
+        assert response.status_code == 503
+        mock_log.assert_called_once()
+        _, kwargs = mock_log.call_args
+        assert kwargs['path'] == '/ready'
+        assert kwargs['status_code'] == 503

@@ -1,14 +1,17 @@
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi import status as http_status
 
 from app.account import ActiveUser
-from app.core.api import problem_responses
+from app.core.api import ConfigurableRateLimiter, RateLimitPreset, problem_responses
 from app.jobs.deps import JobServiceDep
 from app.jobs.schemas import JobResponse
 
-router = APIRouter(responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED))
+router = APIRouter(
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.READ))],
+    responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED, http_status.HTTP_429_TOO_MANY_REQUESTS),
+)
 
 
 @router.get('/{external_id}', responses=problem_responses(http_status.HTTP_404_NOT_FOUND))

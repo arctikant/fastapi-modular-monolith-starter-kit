@@ -67,7 +67,7 @@ class TestAuthRouter:
 
             # 3. Extract full 48-char token from queued verification email
             template_arg = mock_queue.call_args.kwargs['template']
-            assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
+            assert template_arg.link.startswith(f'{app_config.FRONTEND_URL}/verify-email?token=')
             token = template_arg.link.split('token=')[1]
             assert len(token) == 48
 
@@ -386,7 +386,9 @@ class TestAuthRouter:
         msg = MessageResponse.model_validate(body, extra='forbid')
         assert msg.message == 'If an eligible account exists, a password recovery email has been sent'
 
-        token = mock_queue.call_args.kwargs['template'].token
+        template_arg = mock_queue.call_args.kwargs['template']
+        token = template_arg.token
+        assert template_arg.link == f'{app_config.FRONTEND_URL}/reset-password?token={token}'
         assert len(token) == 48
 
         new_password = '11111111'

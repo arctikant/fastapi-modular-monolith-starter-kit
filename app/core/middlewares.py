@@ -10,6 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.deps import logger
 
 REQUEST_ID_HEADER = 'X-Request-ID'
+DEFAULT_QUIET_PATHS: frozenset[str] = frozenset({'/health', '/ready'})
 _REQUEST_ID_HEADER_BYTES = REQUEST_ID_HEADER.lower().encode('latin-1')
 _VALID_REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 
@@ -17,8 +18,9 @@ _VALID_REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 class LoggingMiddleware:
     """Pure ASGI request logging middleware with request-ID correlation."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, quiet_paths: frozenset[str] = DEFAULT_QUIET_PATHS) -> None:
         self.app = app
+        self._quiet_paths = quiet_paths
 
     def _resolve_request_id(self, scope: Scope) -> str:
         for name, value in scope.get('headers', ()):
@@ -72,20 +74,28 @@ class LoggingMiddleware:
                 duration_ms = round((end_time - start_time) * 1000, 2)
                 # Uvicorn/ASGI already includes root_path in scope['path']; omit query_string to avoid leaking tokens.
                 path = scope.get('path', '')
-                client = scope.get('client')
-                extra: dict[str, Any] = {}
-                if aborted:
-                    extra['aborted'] = True
-                if failed:
-                    extra['error'] = True
-
-                # Sync logger.info avoids a per-request thread-pool hop and still runs inside cancelled anyio scopes.
-                logger.info(
-                    'request',
-                    method=scope.get('method', ''),
-                    path=path,
-                    status_code=status_code,
-                    duration_ms=duration_ms,
-                    client_ip=client[0] if client else None,
-                    **extra,
+                suppress_log = (
+                    path in self._quiet_paths
+                    and not aborted
+                    and not failed
+                    and status_code is not None
+                    and status_code < 400
                 )
+                if not suppress_log:
+                    client = scope.get('client')
+                    extra: dict[str, Any] = {}
+                    if aborted:
+                        extra['aborted'] = True
+                    if failed:
+                        extra['error'] = True
+
+                    # Sync logger.info avoids a per-request thread-pool hop and still runs inside cancelled anyio scopes.
+                    logger.info(
+                        'request',
+                        method=scope.get('method', ''),
+                        path=path,
+                        status_code=status_code,
+                        duration_ms=duration_ms,
+                        client_ip=client[0] if client else None,
+                        **extra,
+                    )

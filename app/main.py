@@ -10,6 +10,7 @@ from app.core.api import ConfigurableRateLimiter, configure_problem_openapi
 from app.core.configs import app_config
 from app.core.db.session import engine
 from app.core.exception_handlers import ExceptionHandlers
+from app.core.health import health_router
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.queue import close_queue, init_queue
 from app.core.routers import router_v1
@@ -19,7 +20,7 @@ from app.core.services.storage import close_storage_service
 
 # Make necessary actions on app startup and shutdown
 @asynccontextmanager
-async def lifespan(app_instance: FastAPI):  # noqa: ARG001
+async def lifespan(app_instance: FastAPI):
     # Initialization and shutdown of core services (DB pool, Redis-backed services, storage & queue)
     async with AsyncExitStack() as stack:
         if app_config.ENVIRONMENT != 'testing':
@@ -30,7 +31,9 @@ async def lifespan(app_instance: FastAPI):  # noqa: ARG001
             socket_connect_timeout=app_config.REDIS_SOCKET_TIMEOUT,
             socket_timeout=app_config.REDIS_SOCKET_TIMEOUT,
         )
+        app_instance.state.redis = redis_client
         stack.push_async_callback(redis_client.aclose)
+        stack.callback(setattr, app_instance.state, 'redis', None)
         stack.push_async_callback(close_storage_service)
 
         init_cache_service(redis_client)
@@ -75,4 +78,5 @@ for exception_class, handler in ExceptionHandlers.get_handlers().items():
 configure_problem_openapi(app)
 
 # Register routers
+app.include_router(health_router)
 app.include_router(router_v1, prefix=app_config.API_V1_STR)

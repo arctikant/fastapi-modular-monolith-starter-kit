@@ -13,15 +13,18 @@ from app.account.schemas.user import (
     UserResponse,
     VerifyEmailRequest,
 )
-from app.core.api import ConfigurableRateLimiter, MessageResponse, problem_responses
+from app.core.api import ConfigurableRateLimiter, MessageResponse, RateLimitPreset, problem_responses
 
 router = APIRouter(
-    dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))],
     responses=problem_responses(http_status.HTTP_429_TOO_MANY_REQUESTS),
 )
 
 
-@router.post('/login', responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED))
+@router.post(
+    '/login',
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.AUTH))],
+    responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED),
+)
 async def login(
     response: Response,
     auth_service: AuthServiceDep,
@@ -33,7 +36,11 @@ async def login(
     return TokenResponse.from_token_group(token_group)
 
 
-@router.post('/refresh-token', responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED))
+@router.post(
+    '/refresh-token',
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.AUTH))],
+    responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED),
+)
 async def refresh_token(
     response: Response,
     request: RefreshTokenRequest,
@@ -45,7 +52,11 @@ async def refresh_token(
     return TokenResponse.from_token_group(token_group)
 
 
-@router.post('/logout', status_code=http_status.HTTP_204_NO_CONTENT)
+@router.post(
+    '/logout',
+    status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.AUTH))],
+)
 async def logout(request: LogoutRequest, auth_service: AuthServiceDep) -> None:
     await auth_service.logout(token=request.refresh_token)
 
@@ -53,6 +64,7 @@ async def logout(request: LogoutRequest, auth_service: AuthServiceDep) -> None:
 @router.post(
     '/register',
     status_code=http_status.HTTP_201_CREATED,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
     responses=problem_responses(http_status.HTTP_403_FORBIDDEN, http_status.HTTP_409_CONFLICT),
 )
 async def register(request: UserCreateRequest, auth_service: AuthServiceDep) -> UserResponse:
@@ -64,20 +76,29 @@ async def register(request: UserCreateRequest, auth_service: AuthServiceDep) -> 
 @router.post(
     '/verify-email',
     status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
     responses=problem_responses(http_status.HTTP_400_BAD_REQUEST, http_status.HTTP_409_CONFLICT),
 )
 async def verify_email(request: VerifyEmailRequest, auth_service: AuthServiceDep) -> None:
     await auth_service.verify_email(token=request.token)
 
 
-@router.post('/resend-verification-email', status_code=http_status.HTTP_202_ACCEPTED)
+@router.post(
+    '/resend-verification-email',
+    status_code=http_status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
+)
 async def resend_verification_email(request: PasswordRestoreRequest, auth_service: AuthServiceDep) -> MessageResponse:
     await auth_service.resend_verification_email(email=request.email)
 
     return MessageResponse(message='If an eligible account exists, a verification email has been sent')
 
 
-@router.post('/restore-password', status_code=http_status.HTTP_202_ACCEPTED)
+@router.post(
+    '/restore-password',
+    status_code=http_status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
+)
 async def restore_password(request: PasswordRestoreRequest, auth_service: AuthServiceDep) -> MessageResponse:
     await auth_service.restore_password(request.email)
 
@@ -87,6 +108,7 @@ async def restore_password(request: PasswordRestoreRequest, auth_service: AuthSe
 @router.post(
     '/reset-password',
     status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
     responses=problem_responses(http_status.HTTP_400_BAD_REQUEST),
 )
 async def reset_password(request: PasswordResetRequest, auth_service: AuthServiceDep) -> None:

@@ -1,15 +1,20 @@
 from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import (
+    AnyHttpUrl,
     AnyUrl,
     BeforeValidator,
     Field,
+    TypeAdapter,
     computed_field,
+    field_validator,
     model_validator,
 )
 from pydantic_core import MultiHostUrl
 
 from app.core.configs.base_config import BaseConfig
+
+_FRONTEND_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
 
 
 class AppConfig(BaseConfig):
@@ -26,20 +31,32 @@ class AppConfig(BaseConfig):
     PROJECT_NAME: str = 'FastAPI Modular Monolith Starter Kit'
     DOMAIN: str = 'localhost'
     HOST: str = '0.0.0.0'
-    PORT: int = 80
+    PORT: int = 8000
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def app_url(self) -> str:
-        if self.ENVIRONMENT in ['local', 'testing']:
-            return f'http://{self.DOMAIN}'
-        return f'https://{self.DOMAIN}'
+        domain = self.DOMAIN.strip().rstrip('/')
+        if self.ENVIRONMENT in ('local', 'testing'):
+            if ':' in domain or self.PORT == 80:
+                return f'http://{domain}'
+            return f'http://{domain}:{self.PORT}'
+        return f'https://{domain}'
 
     API_V1_STR: str = '/api/v1'
     BACKEND_CORS_ORIGINS: Annotated[list[AnyUrl] | str, BeforeValidator(BaseConfig._parse_list)] = []
     RATE_LIMITER_ENABLED: bool = True
 
-    FRONTEND_VERIFY_EMAIL_URL: str = 'http://localhost:3000/verify-email'
+    FRONTEND_URL: str = 'http://localhost:5173'
+
+    @field_validator('FRONTEND_URL', mode='after')
+    @classmethod
+    def _validate_frontend_url(cls, value: str) -> str:
+        stripped = value.strip().rstrip('/')
+        parsed = _FRONTEND_URL_ADAPTER.validate_python(stripped)
+        if parsed.query or parsed.fragment:
+            raise ValueError('FRONTEND_URL must not include a query string or fragment.')
+        return stripped
 
     POSTGRES_SERVER: str = ''
     POSTGRES_PORT: int = 5432

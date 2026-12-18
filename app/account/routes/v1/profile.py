@@ -3,21 +3,21 @@ from fastapi import status as http_status
 
 from app.account.dependencies.services import ActiveUserDep, UserServiceDep
 from app.account.schemas.user import UserResponse, UserUpdateRequest
-from app.core.api import ConfigurableRateLimiter, MessageResponse, problem_responses
+from app.core.api import ConfigurableRateLimiter, MessageResponse, RateLimitPreset, problem_responses
 
 router = APIRouter(
-    dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))],
     responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED, http_status.HTTP_429_TOO_MANY_REQUESTS),
 )
 
 
-@router.get('')
+@router.get('', dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.READ))])
 async def get(user: ActiveUserDep) -> UserResponse:
     return UserResponse.model_validate(user)
 
 
 @router.patch(
     '',
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.WRITE))],
     responses=problem_responses(http_status.HTTP_400_BAD_REQUEST, http_status.HTTP_409_CONFLICT),
 )
 async def update(
@@ -33,6 +33,7 @@ async def update(
 @router.post(
     '/resend-verification',
     status_code=http_status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
     responses=problem_responses(http_status.HTTP_400_BAD_REQUEST),
 )
 async def resend_verification(
@@ -44,6 +45,10 @@ async def resend_verification(
     return MessageResponse(message='Verification email has been queued')
 
 
-@router.delete('', status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete(
+    '',
+    status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.STRICT))],
+)
 async def delete(user: ActiveUserDep, user_service: UserServiceDep) -> None:
     await user_service.delete(user=user)

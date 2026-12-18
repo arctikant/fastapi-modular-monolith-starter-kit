@@ -242,7 +242,7 @@ class AuthService:
         await self._token_repo.replace_for_user(data=verification_token)
         await self._token_repo.commit()
 
-        return f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token={verification_token.token}'
+        return f'{app_config.FRONTEND_URL}/verify-email?token={verification_token.token}'
 
     async def _verification_retry_after_seconds(self, user_id: int) -> int | None:
         existing_token = await self._token_repo.first(
@@ -274,7 +274,7 @@ class AuthService:
         email_data = EmailData(subject='Password restore', recipient=user.email)
         template = PasswordReset(
             username=user.username,
-            link=f'{app_config.app_url}/reset-password?token={token}',
+            link=f'{app_config.FRONTEND_URL}/reset-password?token={token}',
             token=token,
             valid_minutes=account_config.EMAIL_RESET_TOKEN_EXPIRE_MINUTES,
         )

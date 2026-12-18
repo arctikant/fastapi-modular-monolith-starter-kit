@@ -6,11 +6,17 @@ from fastapi import status as http_status
 from app.account.dependencies.services import UserServiceDep, get_active_user
 from app.account.enums import AccountErrorKey
 from app.account.schemas.user import PublicUserResponse, UserListQuery
-from app.core.api import ConfigurableRateLimiter, NotFoundException, PaginatedResponse, problem_responses
+from app.core.api import (
+    ConfigurableRateLimiter,
+    NotFoundException,
+    PaginatedResponse,
+    RateLimitPreset,
+    problem_responses,
+)
 
 router = APIRouter(
     dependencies=[
-        Depends(ConfigurableRateLimiter(times=3, seconds=60)),
+        Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.READ)),
         Depends(get_active_user),
     ],
     responses=problem_responses(http_status.HTTP_401_UNAUTHORIZED, http_status.HTTP_429_TOO_MANY_REQUESTS),

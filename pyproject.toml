@@ -122,6 +122,7 @@ source_modules = [
     "app.core.services",
     "app.core.deps",
     "app.core.exception_handlers",
+    "app.core.health",
     "app.core.middlewares",
 ]
 forbidden_modules = [

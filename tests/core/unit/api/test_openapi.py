@@ -92,6 +92,19 @@ class TestOpenAPISchema:
         restore_202 = restore_op['responses']['202']['content']['application/json']['schema']
         assert restore_202['$ref'] == '#/components/schemas/MessageResponse'
 
+        # Health and readiness probes at root
+        health_op = paths['/health']['get']
+        assert health_op['responses']['200']['content']['application/json']['schema'] == {
+            '$ref': '#/components/schemas/HealthResponse'
+        }
+        ready_op = paths['/ready']['get']
+        assert ready_op['responses']['200']['content']['application/json']['schema'] == {
+            '$ref': '#/components/schemas/ReadinessResponse'
+        }
+        assert ready_op['responses']['503']['content']['application/json']['schema'] == {
+            '$ref': '#/components/schemas/ReadinessResponse'
+        }
+
         # Paginated endpoint exposes non-nullable items & pagination directly
         users_op = paths[f'{app_config.API_V1_STR}/account/users']['get']
         users_200_ref = users_op['responses']['200']['content']['application/json']['schema']['$ref']
@@ -99,6 +112,15 @@ class TestOpenAPISchema:
         paginated_schema = schemas[paginated_name]
         assert set(paginated_schema['required']) == {'items', 'pagination'}
         assert paginated_schema['properties']['items']['type'] == 'array'
+
+        # Rate-limit 429 ProblemDetail responses documented across peer modules
+        storage_upload_op = paths[f'{app_config.API_V1_STR}/storage/upload-url']['post']
+        assert storage_upload_op['responses']['429']['content'] == {
+            PROBLEM_MEDIA_TYPE: {'schema': {'$ref': '#/components/schemas/ProblemDetail'}}
+        }
+        assert job_get_op['responses']['429']['content'] == {
+            PROBLEM_MEDIA_TYPE: {'schema': {'$ref': '#/components/schemas/ProblemDetail'}}
+        }
 
     def test_problem_responses_helper_and_custom_422_media_type_preservation(self) -> None:
         test_app = FastAPI()

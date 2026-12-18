@@ -3,17 +3,24 @@ services:
     build: .
     image: app:latest
     ports:
-      - "8000:8000"
-      - "5555:5555"
+      - "${PORT:-8000}:${PORT:-8000}"
     environment:
-      - ENVIRONMENT=${ENVIRONMENT}
+      - ENVIRONMENT=${ENVIRONMENT:-local}
       - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS}
-      - HOST=${HOST}
-      - PORT=${PORT}
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=${PORT:-8000}
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     volumes:
       - .:/app
     networks:
@@ -27,9 +34,14 @@ services:
     ports:
       - "5432:5432"
     environment:
-      - POSTGRES_USER=user
-      - POSTGRES_PASSWORD=password
-      - POSTGRES_DB=app
+      - POSTGRES_USER=${POSTGRES_USER:-user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
+      - POSTGRES_DB=${POSTGRES_DB:-app}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-user}\" -d \"$${POSTGRES_DB:-app}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks:
       - app-network
 
@@ -51,6 +63,8 @@ services:
   queue_worker:
     image: app:latest
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
     volumes:

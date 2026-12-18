@@ -183,7 +183,7 @@ class TestAuthService:
         assert isinstance(email_data_arg, EmailData)
         assert email_data_arg.subject == 'Successful registration'
         assert email_data_arg.recipient == user_data.email
-        assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
+        assert template_arg.link.startswith(f'{app_config.FRONTEND_URL}/verify-email?token=')
 
         # Check event dispatching
         mock_event_service.dispatch.assert_awaited_once()
@@ -270,7 +270,7 @@ class TestAuthService:
         mock_mail_service.queue.assert_called_once()
         template_arg = mock_mail_service.queue.call_args.kwargs['template']
         assert isinstance(template_arg, EmailChange)
-        assert template_arg.link.startswith(f'{app_config.FRONTEND_VERIFY_EMAIL_URL}?token=')
+        assert template_arg.link.startswith(f'{app_config.FRONTEND_URL}/verify-email?token=')
         token_str = template_arg.link.split('token=')[1]
 
         await auth_service.verify_email(token_str)
@@ -361,6 +361,7 @@ class TestAuthService:
         email_data_arg = mock_mail_service.queue.call_args.kwargs['email_data']
 
         assert isinstance(template_arg, PasswordReset)
+        assert template_arg.link == f'{app_config.FRONTEND_URL}/reset-password?token={template_arg.token}'
         assert isinstance(email_data_arg, EmailData)
         assert email_data_arg.subject == 'Password restore'
         assert email_data_arg.recipient == user.email

@@ -1,4 +1,7 @@
 from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Self
 
 from fastapi_limiter.depends import RateLimiter
 from pyrate_limiter import (
@@ -50,6 +53,26 @@ async def client_ip_identifier(request: Request) -> str:
     return f'{ip}:{request.method}:{path}'
 
 
+@dataclass(frozen=True, slots=True)
+class RateLimitRule:
+    """Rate-limit window configuration expressed in request count and duration units."""
+
+    times: int
+    milliseconds: int = 0
+    seconds: int = 0
+    minutes: int = 0
+    hours: int = 0
+
+
+class RateLimitPreset(Enum):
+    """Standard API rate-limit tiers shared across routers and routes."""
+
+    STRICT = RateLimitRule(times=5, seconds=60)
+    AUTH = RateLimitRule(times=10, seconds=60)
+    WRITE = RateLimitRule(times=30, seconds=60)
+    READ = RateLimitRule(times=60, seconds=60)
+
+
 class RedisBucketFactory(BucketFactory):
     """Bucket factory that creates Redis-backed state buckets per rate-limit key."""
 
@@ -87,6 +110,28 @@ class ConfigurableRateLimiter(RateLimiter):
     def close(cls) -> None:
         """Clear the bound async Redis client on shutdown."""
         cls._redis_client = None
+
+    @classmethod
+    def from_preset(
+        cls,
+        preset: RateLimitPreset,
+        *,
+        identifier: Callable = client_ip_identifier,
+        callback: Callable = default_rate_limit_callback,
+        blocking: bool = False,
+    ) -> Self:
+        """Build a fresh rate limiter dependency configured from a standard preset."""
+        rule = preset.value
+        return cls(
+            times=rule.times,
+            milliseconds=rule.milliseconds,
+            seconds=rule.seconds,
+            minutes=rule.minutes,
+            hours=rule.hours,
+            identifier=identifier,
+            callback=callback,
+            blocking=blocking,
+        )
 
     def __init__(
         self,

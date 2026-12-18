@@ -82,6 +82,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 Once running, the local services are available at:
 
 - **API & Swagger UI:** `http://localhost:8000/docs` (ReDoc: `http://localhost:8000/redoc`)
+- **Health & Readiness Probes:** `http://localhost:8000/health` (liveness) and `http://localhost:8000/ready` (DB + Redis readiness)
 - **MailHog Web UI:** `http://localhost:8025`
 - **RustFS Console:** `http://localhost:9001`
 
@@ -101,6 +102,7 @@ app/
 │   ├── services/                # Interfaces & provider implementations (cache, events, log, mail, storage)
 │   ├── deps.py                  # Core DI aliases & logger singleton (DBSessionDep, CacheServiceDep, EventsServiceDep, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
+│   ├── health.py                # Health (/health) and readiness (/ready) probe router
 │   ├── listeners.py             # Central import point for module event listeners
 │   ├── middlewares.py           # Request logging middleware
 │   ├── models.py                # Central import point for SQLAlchemy models (used by Alembic)
@@ -229,22 +231,24 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
         )
     ```
 
-- `app.core.api.ConfigurableRateLimiter` — a simple wrapper around `RateLimiter` from `fastapi-limiter` that allows enabling/disabling rate limiting via config.
+- **Health & Readiness Probes (`app/core/health.py`):** Root-mounted `health_router` exposes `GET /health` (process-only liveness returning `200 OK` without touching external dependencies) and `GET /ready` (concurrent PostgreSQL + Redis checks bounded by a 2s timeout, returning `200 OK` or `503 Service Unavailable` with `Cache-Control: no-store` and no raw error leakage). `LoggingMiddleware` suppresses healthy (`< 400`) access logs on `/health` and `/ready` by default while still propagating `X-Request-ID` and logging `503`/failed probes. Because `/ready` is unauthenticated/unthrottled and queries PostgreSQL and Redis directly, production reverse proxies or ingress should restrict `/ready` (and optionally `/health`) to internal/cluster networks.
 
-    On an `APIRouter`:
+- `app.core.api.ConfigurableRateLimiter` — a wrapper around `RateLimiter` from `fastapi-limiter` that allows enabling/disabling rate limiting via config (`RATE_LIMITER_ENABLED`) and ships standard `RateLimitPreset` tiers (`STRICT`: 5/60s, `AUTH`: 10/60s, `WRITE`: 30/60s, `READ`: 60/60s).
+
+    On an `APIRouter` using a preset:
 
     ```python
-    from app.core.api import ConfigurableRateLimiter
+    from app.core.api import ConfigurableRateLimiter, RateLimitPreset
 
-    router = APIRouter(dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
+    router = APIRouter(dependencies=[Depends(ConfigurableRateLimiter.from_preset(RateLimitPreset.READ))])
     ```
 
-    Similarly, for a path operation function:
+    Or on a specific route with a custom window:
 
     ```python
     from app.core.api import ConfigurableRateLimiter
 
-    @router.get('/', dependencies=[Depends(ConfigurableRateLimiter(times=3, seconds=60))])
+    @router.get('/', dependencies=[Depends(ConfigurableRateLimiter(times=15, seconds=60))])
     async def index():
         ...
     ```
@@ -714,7 +718,7 @@ await logger.a_info('Something happened')
 The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
 
 - **OAuth2-compatible login & token refresh:** `POST /api/v1/account/auth/login` and `POST /api/v1/account/auth/refresh-token` return an RFC 6749 §5.1-compliant flat `TokenResponse` (`access_token`, `token_type: "bearer"`, `expires_in`, `refresh_token`, `refresh_token_expires_at`) with `Cache-Control: no-store`, so Swagger UI's OAuth2 **Authorize** flow works directly with `OAuth2PasswordBearer`.
-- **Email verification on signup:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_VERIFY_EMAIL_URL?token=...`, which the frontend confirms via `POST /api/v1/account/auth/verify-email` (`204 No Content`, preventing email scanners from consuming one-time tokens via link prefetch). Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `202 Accepted` (`MessageResponse`) responses to prevent account enumeration.
+- **Email verification & password reset links:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_URL/verify-email?token=...` (and password reset emails link to `FRONTEND_URL/reset-password?token=...`), which the frontend confirms via `POST /api/v1/account/auth/verify-email` (`204 No Content`, preventing email scanners from consuming one-time tokens via link prefetch) or `POST /api/v1/account/auth/reset-password`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `202 Accepted` (`MessageResponse`) responses to prevent account enumeration.
 - **Profile updates & email changes:** updating `email` stores the requested address in `pending_email` and sends a confirmation link until verified (can be cancelled with `cancel_pending_email=True` or resent via `POST /api/v1/account/profile/resend-verification`); changing `password` requires `current_password` verification. Both password changes and password resets revoke all active refresh tokens for the user.
 - **Unified DB-backed tokens:** `account_tokens` stores HMAC-SHA256 hashed refresh, email verification, and password reset tokens (indexed by 24-character token prefix and `type_id`, verified in constant time against the full token hash), supporting multiple concurrent refresh-token sessions per user (`POST /api/v1/account/auth/logout` revokes the targeted session).
 - **Soft-delete uniqueness:** active `email` and `username` uniqueness uses PostgreSQL partial unique indexes (`WHERE deleted_at IS NULL`) so soft-deleted users' emails and usernames can be reused.
