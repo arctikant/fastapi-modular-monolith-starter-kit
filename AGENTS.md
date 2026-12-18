@@ -6,7 +6,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 
 <!-- Replace or fill in after forking; keep concise to preserve token budget. -->
 - **Domain:** <!-- e.g., B2B SaaS invoicing API -->
-- **Built-in Modules:** `app/account/` (auth, JWT + DB tokens, registration, verification, password reset, profile, users), `app/files/` (presigned S3 uploads, `UploadPolicy`, cleanup task), `app/jobs/` (persistent background job tracking & status polling API), `app/core/` (pure shared infra & provider-abstracted services).
+- **Built-in Modules:** `app/account/` (auth, JWT + DB tokens, registration, verification, password reset, profile, users), `app/files/` (presigned S3 uploads, `UploadPolicy`, cleanup task), `app/jobs/` (persistent background job tracking & status polling API), `app/core/` (pure shared infra & provider-abstracted services), `app/bootstrap/` (composition root wiring `models.py`, `routers.py`, `listeners.py`, `tasks.py`).
 - **Custom Modules:** <!-- e.g., `app/billing/` (invoices, Stripe webhooks), `app/catalog/` (products) -->
 - **Project-Specific Invariants:** <!-- e.g., All monetary amounts stored as integer cents; multi-tenant scoping by `org_id` -->
 - **Workspace / Shared Docs:** <!-- Optional if embedded in a monorepo: e.g., see `../AGENTS.md` and `../docs/README.md` -->
@@ -17,6 +17,7 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 - **Strict cross-module boundaries:** A module must **never** import another module's `models`, `repositories`, `services`, or internal dependencies (`dependencies/`).
   - **Sync cross-module calls:** Import exclusively from `app/<module>/__init__.py` (e.g., `AccountGateway`, `ActiveUser`, `CurrentUser`, `UserDTO` from `app.account`). Gateways expose Pydantic DTOs — never ORM models.
   - **Async cross-module calls:** Dispatch `BaseEvent` subclasses via `EventsServiceDep` and subscribe via `@listener` in `listeners.py`.
+- **Unidirectional package direction:** Dependencies flow downward (`app/main.py` + `app/bootstrap/` -> domain modules -> `app/core/`). Domain modules must never import `app/main.py` or `app/bootstrap/`, and `app/core/` must never import domain modules or the composition root (enforced by `import-linter`).
 - **Pragmatic compromises (do NOT over-abstract):**
   - Stick to FastAPI's built-in DI (`Depends` / `Annotated`). Never add external DI containers.
   - `AsyncSession` is intentionally shared across repositories within a service so services manage multi-repository transactions (`await repo.commit()` at the service boundary). Do not wrap SQLAlchemy in a Unit-of-Work layer.
@@ -27,11 +28,11 @@ FastAPI Modular Monolith Starter Kit (`Python 3.12+`, fully async I/O). Built ar
 
 | When adding... | Required central updates |
 |---|---|
-| SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/core/models.py` (automatically wires Alembic and test DB `TRUNCATE` cleanup); generate & review Alembic migration |
-| Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/core/routers.py` under `router_v1` |
-| Domain module (`app/<mod>/`) | Update `[tool.importlinter]` in `pyproject.toml`: add to core `forbidden_modules` & existing facade `source_modules`, add module facade (`allow_indirect_imports = true`) & `layers` contracts, and keep `forbidden_modules` / core `source_modules` synced on submodule or `app/core/<pkg>` changes |
-| Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/core/listeners.py` (loaded by `app/main.py` and `queue_worker` via `app.core.tasks app.core.listeners`); listeners run inline before HTTP responses return and outside FastAPI DI (keep fast / offload via `.kiq(...)`, or open `async_session()` + `build_*_service(session)`) |
-| Background/cron task (`@broker.task(task_name=...)` in `app/<mod>/tasks.py`) | Sits between `routes \| listeners` and `services` (`tasks` never imports `routes`/`listeners`; `services` never import `tasks`). Import `broker` from `app.core.queue` and import module tasks in `app/core/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
+| SQLAlchemy model (`<module>_<plural>`, inherits `BaseModel` + optional `SoftDeleteMixin`) | Import in `app/bootstrap/models.py` (automatically wires Alembic and test DB `TRUNCATE` cleanup); generate & review Alembic migration |
+| Module router (`router_v1` in `app/<mod>/routers.py`) | Register in `app/bootstrap/routers.py` under `router_v1` |
+| Domain module (`app/<mod>/`) | Update `[tool.importlinter]` in `pyproject.toml`: add to core `forbidden_modules`, composition-root guard `source_modules`, & existing facade `source_modules`, add module facade (`allow_indirect_imports = true` with `app.bootstrap.routers` & `app.main`) & `layers` contracts, and keep `forbidden_modules` synced on submodule changes |
+| Event listener (`@listener(Event)` in `app/<mod>/listeners.py`) | Import module listeners in `app/bootstrap/listeners.py` (loaded by `app/main.py` and `queue_worker` via `app.bootstrap.tasks app.bootstrap.listeners`); listeners run inline before HTTP responses return and outside FastAPI DI (keep fast / offload via `.kiq(...)`, or open `async_session()` + `build_*_service(session)`) |
+| Background/cron task (`@broker.task(task_name=...)` in `app/<mod>/tasks.py`) | Sits between `routes \| listeners` and `services` (`tasks` never imports `routes`/`listeners`; `services` never import `tasks`). Import `broker` from `app.core.queue` and import module tasks in `app/bootstrap/tasks.py`; open DB sessions via `async_session()` (`app.core.db.session`) and build services with `build_*_service(session)` (no FastAPI DI in workers) |
 | Upload type | Define a module-local `IntEnum`/`int` ID and register an `UploadPolicy` via `register_upload_policy(...)` at startup (conflicting duplicates raise `ValueError`) |
 | Background job type | Define a module-local `IntEnum`/`int` ID and pass it as `type_id` to `JobService` |
 | API / domain error key | Add `<domain>.<snake_case>` to a module-local `StrEnum` (e.g., `AccountErrorKey` in `app/account/enums.py`); keep `ErrorKey` (`app/core/api/error_keys.py`) for shared core/permission keys only |
@@ -67,7 +68,7 @@ uv run lint-imports
 docker compose exec web pytest
 docker compose exec web pytest tests/<path_or_test_file>.py
 
-# Alembic migrations (after importing model in app/core/models.py)
+# Alembic migrations (after importing model in app/bootstrap/models.py)
 docker compose exec web alembic revision --autogenerate -m "<message>"
 docker compose exec web alembic upgrade head
 docker compose exec web alembic downgrade -1

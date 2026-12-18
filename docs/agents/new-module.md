@@ -61,18 +61,18 @@ app/<module>/
 
 ## Architectural Boundary Contracts (`pyproject.toml`)
 
-- **Core isolation:** Add `"app.<mod>"` to `forbidden_modules` in `"Core infrastructure must not import domain modules"`, and add any new shared `app.core.<pkg>` subpackage to its `source_modules` (keeping `app.core.{routers,listeners,tasks}` and `app.main` separate).
+- **Core isolation:** `source_modules = ["app.core"]` covers all of `app/core/` automatically. Add `"app.<mod>"` to `forbidden_modules` in `"Core infrastructure must not import domain modules or composition root"` and to `source_modules` in `"Domain modules must not import composition root"`.
 - **Facade enforcement (`forbidden`, NOT `independence`):** Add `"app.<mod>"` to `source_modules` of existing module facade contracts, and add a new facade `forbidden` contract with `allow_indirect_imports = true` listing `app.<mod>.*` internals in `forbidden_modules` (so cross-module callers can only import `app/<mod>/__init__.py`). Use `independence` only between modules with zero coupling (not even via public facades).
-- **Central wiring isolation:** Keep `app.core.listeners` and `app.core.tasks` out of facade `source_modules` so module `listeners` and `tasks` (when present) can be listed in `forbidden_modules` and stay private to the module.
+- **Central wiring isolation:** Include `"app.bootstrap.routers"` and `"app.main"` in facade `source_modules`, and keep `app.bootstrap.{models,listeners,tasks}` out of facade `source_modules` so module `models`, `listeners`, and `tasks` (when present) can be listed in `forbidden_modules` and stay private to the module.
 - **Keep submodule lists synced & add `layers`:** Whenever you add or remove an internal file/subpackage (e.g., `policies/`, `exceptions.py`), update the module's `forbidden_modules` in `pyproject.toml` immediately, and define a `layers` contract (`containers = ["app.<mod>"]`, `layers = ["routes | (listeners)", "(tasks)", "services", "repositories", "models"]`) for every domain module.
 - **No silent contract bypasses:** Never silence a broken `import-linter` contract by adding `ignore_imports` or weakening `forbidden_modules` without explicit user approval.
 
 ## End-to-End Wiring Checklist
 
-1. Import every new model in `app/core/models.py` (automatically wires Alembic migrations and test DB `TRUNCATE` cleanup).
+1. Import every new model in `app/bootstrap/models.py` (automatically wires Alembic migrations and test DB `TRUNCATE` cleanup).
 2. Generate & inspect migration: `docker compose exec web alembic revision --autogenerate -m "<msg>"`, then apply with `alembic upgrade head`.
-3. Include `router_v1` in `app/core/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
-4. If `listeners.py` exists, import it in `app/core/listeners.py`.
-5. If `tasks.py` exists, import it in `app/core/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
+3. Include `router_v1` in `app/bootstrap/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
+4. If `listeners.py` exists, import it in `app/bootstrap/listeners.py`.
+5. If `tasks.py` exists, import it in `app/bootstrap/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
 6. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, configure `.sample.env` / `.test.env`, and add the module to `[tool.importlinter]` in `pyproject.toml`.
 7. Add unit tests (`tests/<module>/unit/`) and integration tests (`tests/<module>/integration/`) plus factories, then run `ruff`, `ty`, `lint-imports`, and `pytest`.

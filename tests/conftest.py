@@ -7,9 +7,9 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.bootstrap.models import BaseModel
 from app.core.configs import app_config
 from app.core.db.session import async_session, engine
-from app.core.models import BaseModel
 from app.main import app
 
 

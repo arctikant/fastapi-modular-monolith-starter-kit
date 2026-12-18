@@ -5,7 +5,8 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 # This import is necessary to proper loading of listeners
-from app.core import listeners  # noqa: F401
+from app.bootstrap import listeners  # noqa: F401
+from app.bootstrap.routers import router_v1
 from app.core.api import ConfigurableRateLimiter, configure_problem_openapi
 from app.core.configs import app_config
 from app.core.db.session import engine
@@ -13,7 +14,6 @@ from app.core.exception_handlers import ExceptionHandlers
 from app.core.health import health_router
 from app.core.middlewares import REQUEST_ID_HEADER, LoggingMiddleware
 from app.core.queue import close_queue, init_queue
-from app.core.routers import router_v1
 from app.core.services.cache import close_cache_service, init_cache_service
 from app.core.services.storage import close_storage_service
 

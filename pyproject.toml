@@ -103,32 +103,40 @@ root_package = "app"
 
 # Maintaining `[tool.importlinter]` contracts:
 # 1. New domain module `app.<mod>`:
-#    - Add `"app.<mod>"` to Contract 1 (`forbidden_modules`) and to existing module facade contracts (`source_modules`).
-#    - Add a per-module facade `forbidden` contract (`allow_indirect_imports = true`) listing all internal submodules
-#      (keep `app.core.listeners`/`app.core.tasks` out of `source_modules` so module `listeners`/`tasks` can be listed in `forbidden_modules`), plus a `layers` contract.
+#    - Add `"app.<mod>"` to Contract 1 (`forbidden_modules`), Contract 2 (`source_modules`), and existing module facade contracts (`source_modules`).
+#    - Add a per-module facade `forbidden` contract (`allow_indirect_imports = true`) listing all internal submodules,
+#      with `"app.bootstrap.routers"` and `"app.main"` (plus peer domain modules) in `source_modules`
+#      (keep `app.bootstrap.{models,listeners,tasks}` out of `source_modules` so module `models`/`listeners`/`tasks` stay private in `forbidden_modules`),
+#      plus a `layers` contract.
 #    - Only use an `independence` contract between domain modules that have zero coupling (not even via `__init__.py` facades).
-# 2. Submodule / core package changes:
+# 2. Submodule changes:
 #    - Keep each module's `forbidden_modules` in sync when adding/removing internal files (e.g., `policies`, `exceptions`).
-#    - Add any new shared `app.core.<pkg>` package to Contract 1 (`source_modules`).
 
 [[tool.importlinter.contracts]]
-name = "Core infrastructure must not import domain modules"
+name = "Core infrastructure must not import domain modules or composition root"
 type = "forbidden"
 source_modules = [
-    "app.core.api",
-    "app.core.configs",
-    "app.core.db",
-    "app.core.queue",
-    "app.core.services",
-    "app.core.deps",
-    "app.core.exception_handlers",
-    "app.core.health",
-    "app.core.middlewares",
+    "app.core",
 ]
 forbidden_modules = [
+    "app.main",
+    "app.bootstrap",
     "app.account",
     "app.files",
     "app.jobs",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain modules must not import composition root"
+type = "forbidden"
+source_modules = [
+    "app.account",
+    "app.files",
+    "app.jobs",
+]
+forbidden_modules = [
+    "app.main",
+    "app.bootstrap",
 ]
 
 [[tool.importlinter.contracts]]
@@ -147,7 +155,7 @@ name = "External modules must not import account internals"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "app.core.routers",
+    "app.bootstrap.routers",
     "app.main",
     "app.files",
     "app.jobs",
@@ -173,7 +181,7 @@ name = "External modules must not import files internals"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "app.core.routers",
+    "app.bootstrap.routers",
     "app.main",
     "app.account",
     "app.jobs",
@@ -195,7 +203,7 @@ name = "External modules must not import jobs internals"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "app.core.routers",
+    "app.bootstrap.routers",
     "app.main",
     "app.account",
     "app.files",

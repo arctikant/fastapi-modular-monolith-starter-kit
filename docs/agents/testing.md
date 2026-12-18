@@ -17,7 +17,7 @@ Mirror `app/` under `tests/`:
 
 - `pyproject.toml` configures `asyncio_mode = "auto"` (no `@pytest.mark.asyncio` needed) and loads `.test.env` (`ENVIRONMENT=testing`, `RATE_LIMITER_ENABLED=False`).
 - `db_engine` (session scope) creates all `BaseModel.metadata` tables once and drops them at session end.
-- The `db` fixture rolls back the test session and runs `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` across `BaseModel.metadata.tables` after each test. Importing a model in `app/core/models.py` automatically includes it in test cleanup — no manual teardown list is needed.
+- The `db` fixture rolls back the test session and runs `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` across `BaseModel.metadata.tables` after each test. Importing a model in `app/bootstrap/models.py` automatically includes it in test cleanup — no manual teardown list is needed.
 
 ## Async Factories
 

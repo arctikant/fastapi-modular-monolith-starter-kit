@@ -23,15 +23,12 @@ class TestTaskiqSetupAndLifecycle:
         assert queue_setup.scheduler.broker is queue_setup.broker
         assert any(isinstance(source, LabelScheduleSource) for source in queue_setup.scheduler.sources)
 
-    def test_app_core_tasks_imports_without_circular_import(self) -> None:
-        module = importlib.import_module('app.core.tasks')
+    def test_core_mail_tasks_imports_without_circular_import(self) -> None:
+        module = importlib.import_module('app.core.services.mail.tasks')
         assert hasattr(module, 'tasks')
 
         mail_task = core_broker.find_task('mail.send')
-        cleanup_task = core_broker.find_task('files.cleanup_expired_files')
         assert mail_task is send_email_task
-        assert cleanup_task is not None
-        assert cleanup_task.labels['schedule'] == [{'cron': '0 3 * * *'}]
 
     def test_send_email_task_preserves_signature_and_roundtrips_email_data(self) -> None:
         signature = inspect.signature(send_email_task.original_func)

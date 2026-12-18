@@ -94,6 +94,11 @@ For local `uv` dependency installation, Alembic migrations, linters, and tests, 
 app/
 ├── main.py                      # FastAPI app, lifespan, middlewares, exception handlers, /api/v1 router
 ├── backend_pre_start.py         # DB readiness check before app startup
+├── bootstrap/                   # Composition root wiring modules into the application
+│   ├── listeners.py             # Central import point for module event listeners
+│   ├── models.py                # Central import point for SQLAlchemy models (used by Alembic)
+│   ├── routers.py               # Top-level v1 router composition
+│   └── tasks.py                 # Central import point for Taskiq tasks & schedules
 ├── core/                        # Pure shared infrastructure & cross-cutting capabilities
 │   ├── api/                     # Problem Details (RFC 9457), pagination/message schemas, OpenAPI helper, ListQuery, rate limiter, API exceptions
 │   ├── configs/                 # BaseConfig & AppConfig (app_config)
@@ -103,11 +108,7 @@ app/
 │   ├── deps.py                  # Core DI aliases & logger singleton (DBSessionDep, CacheServiceDep, EventsServiceDep, etc.)
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── health.py                # Health (/health) and readiness (/ready) probe router
-│   ├── listeners.py             # Central import point for module event listeners
-│   ├── middlewares.py           # Request logging middleware
-│   ├── models.py                # Central import point for SQLAlchemy models (used by Alembic)
-│   ├── routers.py               # Top-level v1 router composition
-│   └── tasks.py                 # Central import point for Taskiq tasks & schedules
+│   └── middlewares.py           # Request logging middleware
 ├── account/                     # Built-in domain module (Auth, Users, Profile)
 │   ├── __init__.py              # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
 │   ├── dependencies/            # Internal & external FastAPI DI definitions
@@ -129,6 +130,7 @@ app/
 
 - **Inside each module:** code follows a strict unidirectional layered flow (`routes | listeners -> tasks -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries (enforced by `import-linter` in `pyproject.toml`).
 - **Across modules:** modules never import another module's repositories or ORM models directly. They communicate synchronously via exported `Gateway` interfaces (`DTO`s) and asynchronously via `Events`, keeping modules decoupled.
+- **Across packages:** dependencies flow strictly downward (`main.py` / `bootstrap/` -> domain modules -> `core/`), keeping `core/` independent of domain modules and preventing domain modules from importing the composition root.
 
 ```text
 Entrypoints (Delivery):    routes  |  listeners
@@ -163,7 +165,7 @@ Persistence:                         models
 - `app.core.db.SoftDeleteMixin` — implements soft delete functionality. Inherit `SoftDeleteMixin` to add soft delete support to a model.
 - `app.core.db.BaseRepository` & `app.core.db.paginate` — `BaseRepository` implements general CRUD operations (`get`, `first`, `exists`, `count`, `get_list`, `create`, `update`, `save`, `delete`) accepting typed SQLAlchemy `options`, and delegates paginated list retrieval (`get_paginated_list`) to the standalone `app.core.db.paginate` helper (which custom queries can also call directly with `ListParams`, returning `app.core.db.PaginatedResult[Model]`; call `.to_schema(Schema)` at route/gateway boundaries). Note that `create()`, `update()`, and `save()` are synchronous staging operations, while `commit()` (raising `DatabaseIntegrityException` on `IntegrityError` and `DatabaseException` on other errors), `flush()`, and `delete()` are async.
 - `DBSessionDep` from `app.core.deps` should be used to retrieve `sqlalchemy.ext.asyncio.AsyncSession` from the FastAPI DI system.
-- All models must be imported in `app/core/models.py` so Alembic can discover and work with them.
+- All models must be imported in `app/bootstrap/models.py` so Alembic can discover and work with them.
 
 There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.ext.asyncio.AsyncSession` is shared across services rather than hidden behind repositories. This is done consciously for several reasons:
 
@@ -191,7 +193,7 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
 - `APIRouter` from `fastapi` should be used to group related routes together. Place route files in `routes/v<api-version>/` inside each module (for example, `app/account/routes/v1/users.py`).
 - Each module has a top-level router combining its route groups in `routers.py` (for example, `app/account/routers.py`).
-- Each module's top-level router should be registered in `app/core/routers.py` with its prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
+- Each module's top-level router should be registered in `app/bootstrap/routers.py` with its prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
 - `app.core.api.ListQuery` — Pydantic base model for FastAPI `Annotated[..., Query()]` list endpoints. Subclasses declare allowed `_sortable_fields` and typed filter fields, while `to_list_params()` converts validated query parameters (sorting, filtering, pagination, and trimmed `search`) into `app.core.db.ListParams`. For example, in `app/account/schemas/user.py`:
 
     ```python
@@ -427,7 +429,7 @@ Another benefit of the Gateway boundary is microservice readiness: if a module i
 - Place Events in `events.py` and async Listeners (`async def`) in `listeners.py` within each module.
 - Define events by subclassing `app.core.services.events.BaseEvent` (immutable Pydantic `BaseModel` with `frozen=True`, auto-generated `event_id: UUID` and UTC `occurred_at: datetime`, and a non-empty `__event_name__: ClassVar[str]` without whitespace).
 - Use the typed `@listener(MyEvent)` decorator from `app.core.services.events` to register an async handler receiving the exact `MyEvent` instance directly (`Callable[[E], Awaitable[None]]`).
-- Import all module `listeners.py` files in `app/core/listeners.py` — loaded on startup by `app/main.py` (and tests) as well as the Taskiq `queue_worker` (`app.core.tasks app.core.listeners`), while standalone CLI scripts that expect listeners to run must import `app.core.listeners` explicitly.
+- Import all module `listeners.py` files in `app/bootstrap/listeners.py` — loaded on startup by `app/main.py` (and tests) as well as the Taskiq `queue_worker` (`app.bootstrap.tasks app.bootstrap.listeners`), while standalone CLI scripts that expect listeners to run must import `app.bootstrap.listeners` explicitly.
 - Use `EventsServiceDep` from `app.core.deps` (or `get_events_service()` from `app.core.services.events` in workers/scripts) and call `await events_service.dispatch(MyEvent(...))` post-commit.
 - `await events_service.dispatch(...)` executes listeners **inline and sequentially before the HTTP response returns** (logging `event_listener_failed` with per-listener error isolation outside `testing`, raising on failure in `testing`, and never swallowing `asyncio.CancelledError`). Keep listeners fast and offload slow, external, or retriable work to Taskiq via `await my_task.kiq(...)`. Listeners run **outside FastAPI DI** (never share the caller's session — open a short-lived `async_session()` + `build_*_service(session)` only when DB access is needed).
 
@@ -542,7 +544,7 @@ async def index(cache_service: CacheServiceDep) -> dict[str, str]:
 - Non-testing environments use `RedisStreamBroker` (`consumer_id='0'`, `xread_count=1`, `idle_timeout=300_000` for at-least-once delivery — keep tasks idempotent — and bounded `maxlen=10_000`) with a `JSONSerializer`-backed `RedisAsyncResultBackend` (`result_ex_time=3600`); `testing` uses `InMemoryBroker`.
 - Periodic/scheduled tasks pass `schedule=[{'cron': '...'}]` directly to `@broker.task(...)`; `queue_scheduler` (`TaskiqScheduler` with `LabelScheduleSource`) picks up and triggers them automatically.
 - Broker startup/shutdown (`init_queue()` / `close_queue()` from `app.core.queue`) is wired into FastAPI `lifespan` alongside non-testing DB engine disposal (`engine.dispose()`), while Taskiq `WORKER_SHUTDOWN` logs and continues past individual cleanup errors (cache, storage, `engine.dispose()`) so broker and result-backend pools still disconnect.
-- Place module tasks in `tasks.py` and import them in `app/core/tasks.py` so workers and the scheduler discover them. Enqueue tasks directly via `await my_task.kiq(...)` (preserving static type-checking, Taskiq parameter parsing, and `.kicker().with_labels(...)`).
+- Place module tasks in `tasks.py` and import them in `app/bootstrap/tasks.py` so workers and the scheduler discover them. Enqueue tasks directly via `await my_task.kiq(...)` (preserving static type-checking, Taskiq parameter parsing, and `.kicker().with_labels(...)`).
 - `routes | listeners -> tasks -> services` (enforced by `import-linter`): `routes` and `listeners` are independent top-level entrypoints above `tasks`, which sits above `services`. `tasks` must never import `routes` or `listeners`, and services must never import `tasks.py` — trigger background work from `routes` or `listeners`, or inject an `enqueue` callable (`JobService.start_job` / `app/core/services/mail/service.py`).
 
 Example queue task:
