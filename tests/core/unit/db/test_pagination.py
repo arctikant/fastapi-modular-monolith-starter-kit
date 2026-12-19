@@ -5,12 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
-from app.account import UserDTO
-from app.account.enums import UserStatus
-from app.account.models.user import User
 from app.core.db import ListParams, paginate
-from tests.account.factories.token import TokenFactory
+from app.modules.account import UserDTO
+from app.modules.account.enums import UserStatus
+from app.modules.account.models.user import User
 from tests.factories.user import UserFactory
+from tests.modules.account.factories.token import TokenFactory
 
 
 class TestPaginate:

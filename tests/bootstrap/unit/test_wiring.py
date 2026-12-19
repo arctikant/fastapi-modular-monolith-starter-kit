@@ -1,9 +1,20 @@
+import ast
 import importlib
+from pathlib import Path
 
 from fastapi import FastAPI
 
 from app.core.queue import broker as core_broker
 from app.core.services.mail.providers.aiosmtplib.tasks import send_email_task
+
+SINGULAR_LAYER_TO_PLURAL = {
+    'route': 'routes',
+    'listener': 'listeners',
+    'task': 'tasks',
+    'service': 'services',
+    'repository': 'repositories',
+    'model': 'models',
+}
 
 
 class TestBootstrapWiring:
@@ -35,3 +46,39 @@ class TestBootstrapWiring:
         assert any(path.startswith('/account/') for path in paths)
         assert any(path.startswith('/jobs/') for path in paths)
         assert any(path.startswith('/storage/') for path in paths)
+
+    def test_modules_namespace_matches_import_linter_wildcard_invariants(self) -> None:
+        modules_dir = Path(__file__).resolve().parents[3] / 'app' / 'modules'
+        init_path = modules_dir / '__init__.py'
+
+        assert init_path.is_file(), 'app/modules/__init__.py must exist'
+        init_tree = ast.parse(init_path.read_text(encoding='utf-8'), filename=str(init_path))
+        assert init_tree.body == [], (
+            'app/modules/__init__.py must remain empty (comments only) so module internals '
+            'cannot be re-exported around the import-linter facade contract.'
+        )
+
+        for entry in sorted(modules_dir.iterdir()):
+            if entry.name in {'__init__.py', '__pycache__'}:
+                continue
+            assert entry.is_dir() and (entry / '__init__.py').is_file(), (
+                f'Unexpected non-package entry app/modules/{entry.name}: keep app/modules/ strictly '
+                'for module packages (move shared utilities to app/core/).'
+            )
+
+            for child in sorted(entry.iterdir()):
+                if child.name == '__pycache__':
+                    continue
+                if child.is_file() and child.suffix == '.py':
+                    stem = child.stem
+                elif child.is_dir():
+                    stem = child.name
+                else:
+                    continue
+
+                if stem in SINGULAR_LAYER_TO_PLURAL:
+                    plural = SINGULAR_LAYER_TO_PLURAL[stem]
+                    raise AssertionError(
+                        f'Module app/modules/{entry.name} defines singular layer {child.name!r}; '
+                        f'use canonical plural name {plural!r} so import-linter wildcard layers apply.'
+                    )

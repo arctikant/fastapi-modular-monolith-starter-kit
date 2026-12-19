@@ -1,7 +1,7 @@
 import factory
 
-from app.account.models.user import User, UserStatus
-from app.account.security import pwd_context
+from app.modules.account.models.user import User, UserStatus
+from app.modules.account.security import pwd_context
 from tests.factories.async_alchemy_factory import AsyncSQLAlchemyModelFactory
 
 _DEFAULT_PASSWORD_HASH = pwd_context.hash('1234567890')

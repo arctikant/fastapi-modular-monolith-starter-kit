@@ -102,18 +102,17 @@ env_files = [
 root_package = "app"
 
 # Maintaining `[tool.importlinter]` contracts:
-# 1. New domain module `app.<mod>`:
-#    - Add `"app.<mod>"` to Contract 1 (`forbidden_modules`), Contract 2 (`source_modules`), and existing module facade contracts (`source_modules`).
-#    - Add a per-module facade `forbidden` contract (`allow_indirect_imports = true`) listing all internal submodules,
-#      with `"app.bootstrap.routers"` and `"app.main"` (plus peer domain modules) in `source_modules`
-#      (keep `app.bootstrap.{models,listeners,tasks}` out of `source_modules` so module `models`/`listeners`/`tasks` stay private in `forbidden_modules`),
-#      plus a `layers` contract.
-#    - Only use an `independence` contract between domain modules that have zero coupling (not even via `__init__.py` facades).
-# 2. Submodule changes:
-#    - Keep each module's `forbidden_modules` in sync when adding/removing internal files (e.g., `policies`, `exceptions`).
+# - Every domain/capability module package placed under `app/modules/<mod>/` is automatically covered
+#   by the wildcard contracts below (core isolation, composition-root isolation, account DAG,
+#   public-facade encapsulation, and intra-module layering) with no `pyproject.toml` edits required.
+# - Keep `app/modules/` strictly for module packages (never loose utility `.py` files; shared code
+#   belongs in `app/core/`), and use canonical plural layer names (`routes`, `listeners`, `tasks`,
+#   `services`, `repositories`, `models` — whether a single `.py` file or a subpackage).
+# - Only add extra contracts when enforcing a specific cross-module DAG direction or strict
+#   `independence` between two modules that must have zero coupling (not even via `__init__.py`).
 
 [[tool.importlinter.contracts]]
-name = "Core infrastructure must not import domain modules or composition root"
+name = "Core infrastructure must not import modules or composition root"
 type = "forbidden"
 source_modules = [
     "app.core",
@@ -121,18 +120,14 @@ source_modules = [
 forbidden_modules = [
     "app.main",
     "app.bootstrap",
-    "app.account",
-    "app.files",
-    "app.jobs",
+    "app.modules",
 ]
 
 [[tool.importlinter.contracts]]
-name = "Domain modules must not import composition root"
+name = "Modules must not import composition root"
 type = "forbidden"
 source_modules = [
-    "app.account",
-    "app.files",
-    "app.jobs",
+    "app.modules",
 ]
 forbidden_modules = [
     "app.main",
@@ -140,118 +135,38 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Account module must not import peer domain modules"
+name = "Account module must not import peer modules"
 type = "forbidden"
 source_modules = [
-    "app.account",
+    "app.modules.account",
 ]
 forbidden_modules = [
-    "app.files",
-    "app.jobs",
+    "app.modules.*",
 ]
 
 [[tool.importlinter.contracts]]
-name = "External modules must not import account internals"
-type = "forbidden"
-allow_indirect_imports = true
-source_modules = [
-    "app.bootstrap.routers",
-    "app.main",
-    "app.files",
-    "app.jobs",
-]
-forbidden_modules = [
-    "app.account.config",
-    "app.account.dependencies",
-    "app.account.emails",
-    "app.account.enums",
-    "app.account.events",
-    "app.account.gateway",
-    "app.account.models",
-    "app.account.repositories",
-    "app.account.routers",
-    "app.account.routes",
-    "app.account.schemas",
-    "app.account.security",
-    "app.account.services",
-]
-
-[[tool.importlinter.contracts]]
-name = "External modules must not import files internals"
+name = "External callers must only import modules via their public facade"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
+    "app.modules.*",
     "app.bootstrap.routers",
     "app.main",
-    "app.account",
-    "app.jobs",
 ]
 forbidden_modules = [
-    "app.files.deps",
-    "app.files.enums",
-    "app.files.models",
-    "app.files.policies",
-    "app.files.repository",
-    "app.files.routes",
-    "app.files.schemas",
-    "app.files.service",
-    "app.files.tasks",
+    "app.modules.*.*",
 ]
 
 [[tool.importlinter.contracts]]
-name = "External modules must not import jobs internals"
-type = "forbidden"
-allow_indirect_imports = true
-source_modules = [
-    "app.bootstrap.routers",
-    "app.main",
-    "app.account",
-    "app.files",
-]
-forbidden_modules = [
-    "app.jobs.deps",
-    "app.jobs.enums",
-    "app.jobs.models",
-    "app.jobs.repository",
-    "app.jobs.routes",
-    "app.jobs.schemas",
-    "app.jobs.service",
-]
-
-[[tool.importlinter.contracts]]
-name = "Account module enforces layered architecture"
+name = "Modules enforce layered architecture"
 type = "layers"
-containers = ["app.account"]
+containers = ["app.modules.*"]
 layers = [
-    "routes | (listeners)",
+    "(routes) | (listeners)",
     "(tasks)",
-    "services",
-    "repositories",
-    "models",
-]
-
-[[tool.importlinter.contracts]]
-name = "Files module enforces layered architecture"
-type = "layers"
-containers = ["app.files"]
-layers = [
-    "routes | (listeners)",
-    "tasks",
-    "service",
-    "repository",
-    "models",
-]
-
-[[tool.importlinter.contracts]]
-name = "Jobs module enforces layered architecture"
-type = "layers"
-containers = ["app.jobs"]
-layers = [
-    "routes | (listeners)",
-    "(tasks)",
-    "service",
-    "repository",
-    "models",
+    "(services)",
+    "(repositories)",
+    "(models)",
 ]
 
 [[tool.importlinter.contracts]]

@@ -4,13 +4,13 @@
 from app.core.db import BaseModel
 
 # Account
-from app.account.models.token import Token
-from app.account.models.user import User
+from app.modules.account.models.token import Token
+from app.modules.account.models.user import User
 
 # Files
-from app.files.models import StorageFile
+from app.modules.files.models import StorageFile
 
 # Jobs
-from app.jobs.models import Job
+from app.modules.jobs.models import Job
 
 # Import here models from your modules.

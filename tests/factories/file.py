@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import factory
 
-from app.files.enums import FileStatus
-from app.files.models import StorageFile
+from app.modules.files.enums import FileStatus
+from app.modules.files.models import StorageFile
 from tests.factories.async_alchemy_factory import AsyncSQLAlchemyModelFactory
 
 

@@ -1,7 +1,7 @@
 from httpx import AsyncClient
 
-from app.account.models.user import User
 from app.core.configs import app_config
+from app.modules.account.models.user import User
 from tests.factories.user import UserFactory
 
 

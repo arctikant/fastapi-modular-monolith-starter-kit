@@ -9,9 +9,9 @@ Mirror `app/` under `tests/`:
 - `tests/conftest.py` — session `db_engine`, per-test `db` cleanup, `faker`, and `LifespanManager`-wrapped `AsyncClient` `client` fixture.
 - `tests/utils.py` — `login_user(client, user)` helper returning auth token dict.
 - `tests/factories/` — shared `AsyncSQLAlchemyModelFactory` base and cross-module factories (`user.py`, `job.py`, `file.py`).
-- `tests/<module>/factories/` — module-internal factories (e.g., `tests/account/factories/token.py`).
-- `tests/<module>/unit/` (or `tests/<module>/unit/{repositories,services}/`) — repository & service unit tests.
-- `tests/<module>/integration/routes/v1/` — HTTP endpoint integration tests.
+- `tests/modules/<module>/factories/` — module-internal factories (e.g., `tests/modules/account/factories/token.py`).
+- `tests/modules/<module>/unit/` (or `tests/modules/<module>/unit/{repositories,services}/`) — repository & service unit tests.
+- `tests/modules/<module>/integration/routes/v1/` — HTTP endpoint integration tests.
 
 ## Environment & DB Lifecycle
 
@@ -32,12 +32,12 @@ def init_factories(self, db: AsyncSession) -> None:
 
 - Create records with `await MyFactory.create(...)` or `await MyFactory.create_batch_async(n, ...)`.
 
-## Unit Test Conventions (Refer to `tests/account/unit/`)
+## Unit Test Conventions (Refer to `tests/modules/account/unit/`)
 
 - **Repositories (`test_user.py`):** Instantiate `MyRepository(db=db, model=MyModel)` in a fixture. Remember `repo.create(...)` / `repo.update(...)` are synchronous; always `await repo.commit()` before asserting persisted DB state via `db.get(...)` or SQLAlchemy `select(...)`. Expect `DatabaseIntegrityException` (subclass of `DatabaseException`) on constraint violations.
 - **Services (`test_user.py`):** Construct the service with real repositories (`get_*_repository(db)`) and `Mock` / `AsyncMock` / `MagicMock` for infrastructure ports (`events`, `mail`, `storage`). Assert raised domain exceptions AND exact `exc.value.error_key == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value` for core errors).
 
-## Integration Test Conventions (Refer to `tests/account/integration/routes/v1/test_users.py`)
+## Integration Test Conventions (Refer to `tests/modules/account/integration/routes/v1/test_users.py`)
 
 - Use `client: AsyncClient`, create actors via factories, and authenticate via `tokens = await login_user(client=client, user=user)` (`headers={'Authorization': f"Bearer {tokens['access_token']}"}`).
 - Assert HTTP status code (`fastapi.status`). On error paths, assert `response.headers['content-type'] == PROBLEM_MEDIA_TYPE` (`'application/problem+json'`), validate `problem = ProblemDetail.model_validate(body, extra='forbid')`, and assert `problem.error_key == <Module>ErrorKey.<...>.value` (or `ErrorKey.<...>.value`) and `problem.type == f'urn:problem:{problem.error_key}'`. On success paths, validate direct Pydantic response schemas (`parsed = MyResponse.model_validate(body, extra='forbid')`, `PaginatedResponse[MyResponse].model_validate(body, extra='forbid')`, or `MessageResponse.model_validate(body, extra='forbid')`), asserting `response.content == b''` for `204 No Content` endpoints and explicitly asserting excluded sensitive fields are absent when relevant.
@@ -49,7 +49,7 @@ def init_factories(self, db: AsyncSession) -> None:
 docker compose exec web pytest
 
 # Specific file or test name
-docker compose exec web pytest tests/account/unit/services/test_user.py -k test_update
+docker compose exec web pytest tests/modules/account/unit/services/test_user.py -k test_update
 
 # Coverage report
 docker compose exec web coverage run -m pytest && docker compose exec web coverage report

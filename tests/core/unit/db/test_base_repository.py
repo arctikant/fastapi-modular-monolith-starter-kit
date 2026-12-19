@@ -8,11 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.functions import count
 
-from app.account import UserDTO
-from app.account.enums import UserStatus
-from app.account.models.token import Token
-from app.account.models.user import User
-from app.account.schemas.user import UserCreate, UserUpdate
 from app.core.db import (
     NAMING_CONVENTION,
     BaseModel,
@@ -26,8 +21,13 @@ from app.core.db import (
     SortOrder,
     SortParam,
 )
-from tests.account.factories.token import TokenFactory
+from app.modules.account import UserDTO
+from app.modules.account.enums import UserStatus
+from app.modules.account.models.token import Token
+from app.modules.account.models.user import User
+from app.modules.account.schemas.user import UserCreate, UserUpdate
 from tests.factories.user import UserFactory
+from tests.modules.account.factories.token import TokenFactory
 
 
 class StubRepository(BaseRepository[User, UserCreate, UserUpdate]):

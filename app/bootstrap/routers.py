@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 
-from app.account import router_v1 as account_router_v1
-from app.files import router_v1 as files_router_v1
-from app.jobs import router_v1 as jobs_router_v1
+from app.modules.account import router_v1 as account_router_v1
+from app.modules.files import router_v1 as files_router_v1
+from app.modules.jobs import router_v1 as jobs_router_v1
 
 router_v1 = APIRouter()
 router_v1.include_router(account_router_v1, prefix='/account')

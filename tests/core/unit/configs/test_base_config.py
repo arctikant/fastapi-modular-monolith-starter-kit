@@ -3,9 +3,9 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import ValidationError
 
-from app.account.config import AccountConfig
 from app.core.configs import BaseConfig
 from app.core.configs.app import AppConfig
+from app.modules.account.config import AccountConfig
 
 
 class OptionalSecretConfig(BaseConfig):

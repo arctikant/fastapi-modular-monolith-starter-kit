@@ -27,8 +27,8 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 - **AI-Agent Ready** — Ships with progressive-disclosure instructions ([`AGENTS.md`](AGENTS.md) + on-demand [`docs/agents/`](docs/agents/) guides) and mechanical guardrails (`Ruff`, `ty`, `import-linter`, `pytest`) so coding agents can add modules and features safely without architectural drift ([details](#ai-assisted-development)).
 - **Async Data Layer** — `SQLAlchemy 2.0+` (async), `psycopg3`, and `Alembic`, with `BaseModel`, `SoftDeleteMixin`, and a generic `BaseRepository` supporting pagination, sorting, filtering, and search.
 - **Auth & Account Module** — Complete OAuth2-compatible JWT authentication (working out of the box with Swagger UI's Authorize flow), DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
-- **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/jobs/`) and a status polling API.
-- **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/files/`), and scheduled cleanup.
+- **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/modules/jobs/`) and a status polling API.
+- **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/modules/files/`), and scheduled cleanup.
 - **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and RFC 9457 (`application/problem+json`) error handling.
 - **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff`, `ty`, and `import-linter`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
 
@@ -109,28 +109,29 @@ app/
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── health.py                # Health (/health) and readiness (/ready) probe router
 │   └── middlewares.py           # Request logging middleware
-├── account/                     # Built-in domain module (Auth, Users, Profile)
-│   ├── __init__.py              # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
-│   ├── dependencies/            # Internal & external FastAPI DI definitions
-│   ├── emails/                  # Email template classes (templates.py) & HTML views
-│   ├── models/                  # SQLAlchemy models
-│   ├── repositories/            # Data access layer
-│   ├── routes/v1/               # Versioned endpoint definitions
-│   ├── schemas/                 # Pydantic request/response schemas & DTOs
-│   ├── services/                # Business logic layer
-│   ├── config.py                # Module-specific settings
-│   ├── enums.py                 # Module enums
-│   ├── events.py                # Public domain events
-│   ├── gateway.py               # Public sync entry point for other modules
-│   ├── routers.py               # Module router aggregation
-│   └── security.py              # Password hashing, HMAC token helpers & JWT helpers
-├── files/                       # Built-in module: Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
-└── jobs/                        # Built-in module: Persistent background job tracking (Job, JobService, /jobs API)
+├── modules/                     # Domain & capability modules (auto-guarded by import-linter wildcards)
+│   ├── account/                 # Built-in module (Auth, Users, Profile)
+│   │   ├── __init__.py          # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
+│   │   ├── dependencies/        # Internal & external FastAPI DI definitions
+│   │   ├── emails/              # Email template classes (templates.py) & HTML views
+│   │   ├── models/              # SQLAlchemy models
+│   │   ├── repositories/        # Data access layer
+│   │   ├── routes/v1/           # Versioned endpoint definitions
+│   │   ├── schemas/             # Pydantic request/response schemas & DTOs
+│   │   ├── services/            # Business logic layer
+│   │   ├── config.py            # Module-specific settings
+│   │   ├── enums.py             # Module enums
+│   │   ├── events.py            # Public domain events
+│   │   ├── gateway.py           # Public sync entry point for other modules
+│   │   ├── routers.py           # Module router aggregation
+│   │   └── security.py          # Password hashing, HMAC token helpers & JWT helpers
+│   ├── files/                   # Built-in module: Presigned S3 upload flow, UploadPolicy, StorageFile & cleanup task
+│   └── jobs/                    # Built-in module: Persistent background job tracking (Job, JobService, /jobs API)
 ```
 
 - **Inside each module:** code follows a strict unidirectional layered flow (`routes | listeners -> tasks -> services -> repositories -> models`), using Pydantic `schemas` at API and module boundaries (enforced by `import-linter` in `pyproject.toml`).
 - **Across modules:** modules never import another module's repositories or ORM models directly. They communicate synchronously via exported `Gateway` interfaces (`DTO`s) and asynchronously via `Events`, keeping modules decoupled.
-- **Across packages:** dependencies flow strictly downward (`main.py` / `bootstrap/` -> domain modules -> `core/`), keeping `core/` independent of domain modules and preventing domain modules from importing the composition root.
+- **Across packages:** dependencies flow strictly downward (`main.py` / `bootstrap/` -> `modules/` -> `core/`), keeping `core/` independent of modules and preventing modules from importing the composition root.
 
 ```text
 Entrypoints (Delivery):    routes  |  listeners
@@ -191,16 +192,17 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
 **Key Notes:**
 
-- `APIRouter` from `fastapi` should be used to group related routes together. Place route files in `routes/v<api-version>/` inside each module (for example, `app/account/routes/v1/users.py`).
-- Each module has a top-level router combining its route groups in `routers.py` (for example, `app/account/routers.py`).
+- `APIRouter` from `fastapi` should be used to group related routes together. Place route files in `routes/v<api-version>/` inside each module (for example, `app/modules/account/routes/v1/users.py`).
+- Each module has a top-level router combining its route groups in `routers.py` (for example, `app/modules/account/routers.py`).
 - Each module's top-level router should be registered in `app/bootstrap/routers.py` with its prefix (for example, `router_v1.include_router(account_router_v1, prefix='/account')`).
-- `app.core.api.ListQuery` — Pydantic base model for FastAPI `Annotated[..., Query()]` list endpoints. Subclasses declare allowed `_sortable_fields` and typed filter fields, while `to_list_params()` converts validated query parameters (sorting, filtering, pagination, and trimmed `search`) into `app.core.db.ListParams`. For example, in `app/account/schemas/user.py`:
+- `app.core.api.ListQuery` — Pydantic base model for FastAPI `Annotated[..., Query()]` list endpoints. Subclasses declare allowed `_sortable_fields` and typed filter fields, while `to_list_params()` converts validated query parameters (sorting, filtering, pagination, and trimmed `search`) into `app.core.db.ListParams`. For example, in `app/modules/account/schemas/user.py`:
 
     ```python
     from pydantic import Field
 
-    from app.account.enums import UserStatus
+    from app.modules.account.enums import UserStatus
     from app.core.api import ListQuery
+
 
     class UserListQuery(ListQuery):
         _sortable_fields = frozenset({'id', 'username', 'status_id', 'created_at'})
@@ -217,8 +219,9 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
 
     from fastapi import Query
 
-    from app.account.schemas.user import PublicUserResponse, UserListQuery
+    from app.modules.account.schemas.user import PublicUserResponse, UserListQuery
     from app.core.api import PaginatedResponse
+
 
     @router.get('')
     async def get_list(
@@ -250,9 +253,9 @@ There is a deliberate compromise in abstraction boundaries here, as `sqlalchemy.
     ```python
     from app.core.api import ConfigurableRateLimiter
 
+
     @router.get('/', dependencies=[Depends(ConfigurableRateLimiter(times=15, seconds=60))])
-    async def index():
-        ...
+    async def index(): ...
     ```
 
     With this configuration hook, you can set `RATE_LIMITER_ENABLED=False` in `.test.env` to disable rate limiting in tests.
@@ -281,11 +284,12 @@ While external DI containers like [python-dependency-injector](https://github.co
 
 Separating action access logic from business logic works well on medium-to-large projects and keeps authorization rules much easier to maintain long term—without needing any third-party library. This pattern isn't wired into a module yet, so here is how it looks in practice.
 
-In `app/our_module/policies/users.py`:
+In `app/modules/our_module/policies/users.py`:
 
 ```python
-from app.account import ActiveUser
+from app.modules.account import ActiveUser
 from app.core.api import ActionNotAllowed
+
 
 async def can_update(user: ActiveUser) -> bool:
     # Any logic needed to restrict access to this action.
@@ -299,14 +303,14 @@ Use it directly in a path operation function:
 
 ```python
 @router.patch('/{user_id}', dependencies=[Depends(can_update)])
-async def update(user_id: int) -> None:
-    ...
+async def update(user_id: int) -> None: ...
 ```
 
 You can also call the policy inside a service method by passing the required parameters:
 
 ```python
-from app.our_module.policies.users import can_update
+from app.modules.our_module.policies.users import can_update
+
 
 async def update_status(self, user_id: int, status_id: UserStatus) -> User:
     user = await self.get(user_id)
@@ -326,8 +330,9 @@ This keeps action access checks centralized, reusable, and aligned with the Sing
 A Gateway provides a single entry point for all synchronous external calls into a module. First, define the interface that external callers will depend on:
 
 ```python
-from app.account.schemas.user import UserDTO
+from app.modules.account.schemas.user import UserDTO
 from app.core.db import ListParams, PaginatedResult
+
 
 class AccountGatewayInterface(ABC):
     @abstractmethod
@@ -349,7 +354,8 @@ class AccountGatewayInterface(ABC):
 Next, implement the interface:
 
 ```python
-from app.account.services.user import UserService
+from app.modules.account.services.user import UserService
+
 
 class AccountGateway(AccountGatewayInterface):
     def __init__(self, user_service: UserService) -> None:
@@ -369,23 +375,25 @@ Because the Gateway is wired as a FastAPI dependency, FastAPI resolves all under
 Define the factory function and `Annotated` dependency type:
 
 ```python
-from app.account.gateway import AccountGateway as AccountGatewayClass
-from app.account.gateway import AccountGatewayInterface
-from app.account.services.user import UserService as UserServiceClass
+from app.modules.account.gateway import AccountGateway as AccountGatewayClass
+from app.modules.account.gateway import AccountGatewayInterface
+from app.modules.account.services.user import UserService as UserServiceClass
+
 
 async def get_gateway(user_service: Annotated[UserServiceClass, Depends(get_user_service)]) -> AccountGatewayInterface:
     return AccountGatewayClass(user_service=user_service)
 
+
 AccountGateway = Annotated[AccountGatewayInterface, Depends(get_gateway)]
 ```
 
-In `app/account/__init__.py`, explicitly declare the module's public exports:
+In `app/modules/account/__init__.py`, explicitly declare the module's public exports:
 
 ```python
-from app.account.dependencies.services import AccountGateway, ActiveUser, CurrentUser
-from app.account.events import UserCreated, UserDeleted
-from app.account.routers import router_v1
-from app.account.schemas.user import UserDTO
+from app.modules.account.dependencies.services import AccountGateway, ActiveUser, CurrentUser
+from app.modules.account.events import UserCreated, UserDeleted
+from app.modules.account.routers import router_v1
+from app.modules.account.schemas.user import UserDTO
 
 __all__ = [
     'router_v1',
@@ -401,7 +409,8 @@ __all__ = [
 Other modules can then inject and call the Gateway via FastAPI DI:
 
 ```python
-from app.account import AccountGateway
+from app.modules.account import AccountGateway
+
 
 @router.get('/comments/{comment_id}')
 async def get(account_gateway: AccountGateway) -> CommentResponse:
@@ -442,6 +451,7 @@ from typing import ClassVar
 from pydantic import EmailStr
 from app.core.services.events import BaseEvent
 
+
 class UserCreated(BaseEvent):
     __event_name__: ClassVar[str] = 'user_created'
 
@@ -453,19 +463,20 @@ class UserCreated(BaseEvent):
 Example Listener using `@listener`:
 
 ```python
-from app.account import UserCreated
+from app.modules.account import UserCreated
 from app.core.services.events import listener
 
+
 @listener(UserCreated)
-async def user_created_listener(event: UserCreated) -> None:
-    ...
+async def user_created_listener(event: UserCreated) -> None: ...
 ```
 
 Dispatching an event with `EventsServiceDep`:
 
 ```python
-from app.account import UserCreated
+from app.modules.account import UserCreated
 from app.core.deps import EventsServiceDep
+
 
 @router.post('/users', status_code=201)
 async def create_user(events_service: EventsServiceDep) -> UserResponse:
@@ -520,6 +531,7 @@ Direct cache operations via `CacheServiceDep` (or `get_cache_service()` in worke
 ```python
 from app.core.deps import CacheServiceDep
 
+
 @router.get('/')
 async def index(cache_service: CacheServiceDep) -> dict[str, str]:
     ...
@@ -554,6 +566,7 @@ from app.core.queue import broker
 from app.core.services.mail.base_service import EmailData
 from app.core.services.mail.providers.aiosmtplib.service import AioSmtpLibMailService
 
+
 @broker.task(task_name='mail.send')
 async def send_email_task(content: str, email_data: EmailData) -> None:
     await AioSmtpLibMailService.send_raw(content=content, email_data=email_data)
@@ -572,7 +585,7 @@ Because background tasks sit below `routes | listeners` and above `services` (`r
 To keep dependencies strictly acyclic as your codebase grows, use these three standard patterns:
 
 1. **Entrypoint Dispatch (`routes -> tasks` & `routes -> services`) — for user-triggered async jobs:**
-   The HTTP route validates input, coordinates state via a service, and enqueues the task directly (`await my_task.kiq(...)`), or passes an `enqueue` callback into `job_service.start_job(..., enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...))` (see `app/jobs/service.py`).
+   The HTTP route validates input, coordinates state via a service, and enqueues the task directly (`await my_task.kiq(...)`), or passes an `enqueue` callback into `job_service.start_job(..., enqueue=lambda job_id: my_task.kiq(job_id=job_id, ...))` (see `app/modules/jobs/services.py`).
 2. **Domain Events (`service -> BaseEvent -> listeners -> tasks`) — for post-commit business side effects:**
    The domain service commits its transaction and dispatches a `BaseEvent` via `EventsServiceDep` (`await self._events.dispatch(OrderPaid(...))`). An async handler in `listeners.py` (entrypoint layer) subscribes to the typed event (`@listener(OrderPaid)`) and calls `await generate_invoice_task.kiq(...)`, keeping services 100% ignorant of queues.
 3. **Dependency Inversion at the Composition Root (`Protocol` / callable injection) — for reusable infrastructure ports like `MailService`:**
@@ -606,6 +619,7 @@ Example email template class:
 ```python
 from app.core.services.mail import BaseTemplate
 
+
 class UserRegistration(BaseTemplate):
     def __init__(self, username: str, project_name: str, link: str):
         self.username = username
@@ -613,7 +627,7 @@ class UserRegistration(BaseTemplate):
         self.link = link
 
     def _get_dir(self) -> Path:
-        return Path('app/account/emails/views')
+        return Path(__file__).resolve().parent / 'views'
 
     def _get_name(self) -> str:
         return 'user_registration.html'
@@ -634,6 +648,7 @@ Sending an email with `MailServiceDep`:
 ```python
 from app.core.services.mail import EmailData
 from app.core.deps import MailServiceDep
+
 
 @router.get('/')
 async def index(mail_service: MailServiceDep) -> MessageResponse:
@@ -712,12 +727,12 @@ await logger.a_info('Something happened')
   - **PATCH** `/api/v1/account/profile` (supports username, email change via pending verification, `cancel_pending_email`, and password change verified with `current_password`)
   - **POST** `/api/v1/account/profile/resend-verification`
   - **DELETE** `/api/v1/account/profile`
-- Dependencies `CurrentUser` (allows authenticated non-active users) and `ActiveUser` (requires `UserStatus.ACTIVE`) retrieve the authenticated `UserDTO` from the bearer access token for cross-module routes; inside `app/account/`, `CurrentUserDep` and `ActiveUserDep` return the ORM `User`.
+- Dependencies `CurrentUser` (allows authenticated non-active users) and `ActiveUser` (requires `UserStatus.ACTIVE`) retrieve the authenticated `UserDTO` from the bearer access token for cross-module routes; inside `app/modules/account/`, `CurrentUserDep` and `ActiveUserDep` return the ORM `User`.
 - `AccountGateway` provides centralized synchronous access to the module's capabilities.
 - Exposes `UserCreated` and `UserDeleted` events for other modules to subscribe to.
-- Module-specific error keys live in `AccountErrorKey` (`app/account/enums.py`).
+- Module-specific error keys live in `AccountErrorKey` (`app/modules/account/enums.py`).
 
-The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/account/`, with its public interface declared in `app/account/__init__.py`.
+The Account module implements authorization/authentication, email verification, and profile management based on JWT access tokens and DB-backed tokens. It lives in `app/modules/account/`, with its public interface declared in `app/modules/account/__init__.py`.
 
 - **OAuth2-compatible login & token refresh:** `POST /api/v1/account/auth/login` and `POST /api/v1/account/auth/refresh-token` return an RFC 6749 §5.1-compliant flat `TokenResponse` (`access_token`, `token_type: "bearer"`, `expires_in`, `refresh_token`, `refresh_token_expires_at`) with `Cache-Control: no-store`, so Swagger UI's OAuth2 **Authorize** flow works directly with `OAuth2PasswordBearer`.
 - **Email verification & password reset links:** newly registered users start with `UserStatus.NOT_VERIFIED`; verification emails link to `FRONTEND_URL/verify-email?token=...` (and password reset emails link to `FRONTEND_URL/reset-password?token=...`), which the frontend confirms via `POST /api/v1/account/auth/verify-email` (`204 No Content`, preventing email scanners from consuming one-time tokens via link prefetch) or `POST /api/v1/account/auth/reset-password`. Verification lifetime and resend cooldown are controlled by `VERIFICATION_TOKEN_EXPIRE_HOURS` and `VERIFICATION_TOKEN_RATE_MINUTES`. Public `resend-verification-email` and `restore-password` endpoints return generic `202 Accepted` (`MessageResponse`) responses to prevent account enumeration.
@@ -729,16 +744,16 @@ The Account module implements authorization/authentication, email verification, 
 
 **Used:**
 
-- Persistent file metadata table: `files_storage_files` (`app.files.models.StorageFile`)
+- Persistent file metadata table: `files_storage_files` (`app.modules.files.models.StorageFile`)
 - Direct-to-object-storage presigned upload flow: `FileService`
-- Scheduled cleanup task: `cleanup_expired_files` (`app.files.tasks`)
+- Scheduled cleanup task: `cleanup_expired_files` (`app.modules.files.tasks`)
 
 **Key Notes:**
 
-- `app.files` is a built-in peer module coordinating DB records in `files_storage_files` (storing `user_id` as an opaque integer identifier without cross-module SQL FKs or ORM relationships) with object storage operations via `StorageServiceInterface`.
-- `FileStatus` (`INIT`, `SUCCESS`) and `FileErrorKey` live in `app/files/enums.py`. Pass any module-defined `IntEnum` or `int` as `file_type` on an `UploadPolicy`.
-- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard` accepting `UserDTO`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.files` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
-- `FileService` is injected into routes/services via `FileServiceDep` (from `app.files`), or constructed inside background workers via `build_file_service(session)`.
+- `app.modules.files` is a built-in peer module coordinating DB records in `files_storage_files` (storing `user_id` as an opaque integer identifier without cross-module SQL FKs or ORM relationships) with object storage operations via `StorageServiceInterface`.
+- `FileStatus` (`INIT`, `SUCCESS`) and `FileErrorKey` live in `app/modules/files/enums.py`. Pass any module-defined `IntEnum` or `int` as `file_type` on an `UploadPolicy`.
+- Define upload validation rules (bucket attribute, key prefix, allowed extensions/MIME types, max size, TTL, and optional async `pre_sign_guard` accepting `UserDTO`) using `UploadPolicy` and register them at module startup via `register_upload_policy(...)` from `app.modules.files` (conflicting `upload_type` or `file_type` registrations fail fast with `ValueError`).
+- `FileService` is injected into routes/services via `FileServiceDep` (from `app.modules.files`), or constructed inside background workers via `build_file_service(session)`.
 - Clients request a presigned PUT URL via **POST** `/api/v1/storage/upload-url`, upload directly to S3/RustFS, and finalize via **POST** `/api/v1/storage/files/{external_id}/finish` (verifying ownership via `ActiveUser.id`, expiration, and object existence/size via `head_object`).
 - `FileService.create_download_url(...)`, `get_content(...)`, and `delete(...)` handle private presigned downloads, byte reads, and coordinated DB + object deletion.
 - `cleanup_expired_files` runs daily at 03:00 UTC (`schedule=[{'cron': '0 3 * * *'}]`) via `queue_scheduler` to purge expired files and stale `INIT` records (older than 24 hours).
@@ -747,15 +762,15 @@ The Account module implements authorization/authentication, email verification, 
 
 **Used:**
 
-- Persistent job tracking table: `jobs_tasks` (`app.jobs.models.Job`)
+- Persistent job tracking table: `jobs_tasks` (`app.modules.jobs.models.Job`)
 - JSONB metadata updates and active-job queries: `JobRepository`
 
 **Key Notes:**
 
-- `app.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks.
-- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
+- `app.modules.jobs` is a built-in peer module providing DB-backed tracking for asynchronous background tasks.
+- `JobStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`) and `JobErrorKey` live in `app/modules/jobs/enums.py`. Pass any module-defined `IntEnum` or `int` as `type_id` when starting jobs.
 - `jobs_tasks.user_id` is stored as an opaque integer identifier (indexed, with no cross-module SQL foreign key or ORM relationship).
-- `JobService` is injected into routes/services via `JobServiceDep` (from `app.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
+- `JobService` is injected into routes/services via `JobServiceDep` (from `app.modules.jobs`), or constructed inside background workers via `build_job_service(session)` with an `AsyncSession`.
 - `job_service.start_job(...)` creates a `PENDING` job record and invokes the supplied `enqueue(job_id)` callback, marking the job `FAILED` with `JobErrorKey.ENQUEUE_FAILED` if enqueueing fails.
 - Workers update state using lifecycle helpers: `mark_running`, `update_progress`, `mark_completed`, `mark_failed` (accepting `JobErrorKey`, any `StrEnum`, or `str` plus optional `error_params`), and `mark_cancelled` (atomically merging JSONB `meta` patches).
 - Clients can poll job status and metadata via **GET** `/api/v1/jobs/{external_id}` (scoped to `ActiveUser.id`).
@@ -838,7 +853,7 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 
 - `docker compose exec web pytest` — run all tests
 - `docker compose exec web pytest -v -s` — run tests with verbose output and stdout
-- `docker compose exec web pytest tests/account/unit/repositories/test_user.py` — run tests in a specific file
+- `docker compose exec web pytest tests/modules/account/unit/repositories/test_user.py` — run tests in a specific file
 
 **Coverage:**
 

@@ -2,8 +2,8 @@ from uuid import uuid4
 
 import factory
 
-from app.jobs.enums import JobStatus
-from app.jobs.models import Job
+from app.modules.jobs.enums import JobStatus
+from app.modules.jobs.models import Job
 from tests.factories.async_alchemy_factory import AsyncSQLAlchemyModelFactory
 
 
