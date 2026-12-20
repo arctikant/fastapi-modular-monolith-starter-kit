@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 
 dependencies = [
-  "uvicorn[standard]>=0.56.0,<0.57.0",
-  "fastapi>=0.166.0,<0.169.0",
+  "uvicorn[standard]>=0.58.0,<0.59.0",
+  "fastapi>=0.168.3,<0.169.0",
   "pydantic[email]>=2.14.4,<2.15.0",
   "pydantic-settings>=2.16.4,<2.17.0",
   "sqlalchemy[asyncio]>=2.1.10",
@@ -17,30 +17,30 @@ dependencies = [
   "passlib[argon2]>=1.9.6",
   "pyjwt>=2.15.1",
   "fastapi-limiter>=0.2.0",
-  "redis>=8.2.0",
+  "redis>=8.2.1",
   "structlog>=26.1.0",
   "aiosmtplib>=5.1.3",
   "taskiq>=0.13.0",
   "taskiq-redis>=1.2.4",
   "jinja2>=3.1.6",
-  "python-multipart>=0.0.34",
+  "python-multipart>=0.0.37",
   "aioboto3>=13.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "ruff>=0.17.6",
-  "ty>=1.3.0",
+  "ruff>=0.17.8",
+  "ty>=1.5.0",
   "pytest>=9.2.0",
   "coverage>=7.18.0",
   "pytest-dotenv>=0.5.2",
   "pytest-asyncio>=1.5.0",
-  "faker>=40.69.0",
+  "faker>=40.83.0",
   "factory-boy>=3.3.3",
   "freezegun>=1.5.5",
   "asgi-lifespan>=2.1.0",
   "httpx>=0.29.0",
-  "import-linter>=2.3",
+  "import-linter>=2.18",
 ]
 
 [tool.ruff]
@@ -102,14 +102,19 @@ env_files = [
 root_package = "app"
 
 # Maintaining `[tool.importlinter]` contracts:
-# - Every domain/capability module package placed under `app/modules/<mod>/` is automatically covered
-#   by the wildcard contracts below (core isolation, composition-root isolation, account DAG,
-#   public-facade encapsulation, and intra-module layering) with no `pyproject.toml` edits required.
-# - Keep `app/modules/` strictly for module packages (never loose utility `.py` files; shared code
-#   belongs in `app/core/`), and use canonical plural layer names (`routes`, `listeners`, `tasks`,
-#   `services`, `repositories`, `models` — whether a single `.py` file or a subpackage).
-# - Only add extra contracts when enforcing a specific cross-module DAG direction or strict
-#   `independence` between two modules that must have zero coupling (not even via `__init__.py`).
+# - Core isolation, composition-root isolation, account DAG, and intra-module layering are
+#   automatically covered by the wildcard contracts below for every package placed under
+#   `app/modules/<mod>/` (keep `app/modules/` strictly for module packages — never loose utility
+#   `.py` files; shared code belongs in `app/core/` — and use canonical plural layer names:
+#   `routes`, `listeners`, `tasks`, `services`, `repositories`, `models` — single file or subpackage).
+# - Public-facade encapsulation uses one built-in `type = "protected"` contract per module
+#   (`protected_modules = ["app.modules.<mod>.*"]`,
+#   `allowed_importers = ["app.modules.<mod>", "app.bootstrap.models", "app.bootstrap.listeners", "app.bootstrap.tasks"]`).
+#   Internal files and subpackages inside a module are covered automatically by `.*` without listing
+#   individual files, and `tests/bootstrap/unit/test_wiring.py` enforces that every module under
+#   `app/modules/` declares its `protected` contract.
+# - Only add extra `forbidden` or `independence` contracts when enforcing a specific cross-module
+#   DAG direction or strict zero coupling (not even via `__init__.py`).
 
 [[tool.importlinter.contracts]]
 name = "Core infrastructure must not import modules or composition root"
@@ -145,16 +150,36 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "External callers must only import modules via their public facade"
-type = "forbidden"
-allow_indirect_imports = true
-source_modules = [
-    "app.modules.*",
-    "app.bootstrap.routers",
-    "app.main",
+name = "Account internals are only imported internally or by bootstrap wiring"
+type = "protected"
+protected_modules = ["app.modules.account.*"]
+allowed_importers = [
+    "app.modules.account",
+    "app.bootstrap.models",
+    "app.bootstrap.listeners",
+    "app.bootstrap.tasks",
 ]
-forbidden_modules = [
-    "app.modules.*.*",
+
+[[tool.importlinter.contracts]]
+name = "Files internals are only imported internally or by bootstrap wiring"
+type = "protected"
+protected_modules = ["app.modules.files.*"]
+allowed_importers = [
+    "app.modules.files",
+    "app.bootstrap.models",
+    "app.bootstrap.listeners",
+    "app.bootstrap.tasks",
+]
+
+[[tool.importlinter.contracts]]
+name = "Jobs internals are only imported internally or by bootstrap wiring"
+type = "protected"
+protected_modules = ["app.modules.jobs.*"]
+allowed_importers = [
+    "app.modules.jobs",
+    "app.bootstrap.models",
+    "app.bootstrap.listeners",
+    "app.bootstrap.tasks",
 ]
 
 [[tool.importlinter.contracts]]

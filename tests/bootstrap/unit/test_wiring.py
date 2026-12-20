@@ -1,5 +1,6 @@
 import ast
 import importlib
+import tomllib
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -82,3 +83,48 @@ class TestBootstrapWiring:
                         f'Module app/modules/{entry.name} defines singular layer {child.name!r}; '
                         f'use canonical plural name {plural!r} so import-linter wildcard layers apply.'
                     )
+
+    def test_every_module_has_import_linter_protected_facade_contract(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        modules_dir = repo_root / 'app' / 'modules'
+        pyproject_data = tomllib.loads((repo_root / 'pyproject.toml').read_text(encoding='utf-8'))
+        contracts: list[dict[str, object]] = pyproject_data['tool']['importlinter']['contracts']
+
+        module_names = sorted(
+            entry.name
+            for entry in modules_dir.iterdir()
+            if entry.is_dir() and entry.name != '__pycache__' and (entry / '__init__.py').is_file()
+        )
+        assert module_names, 'Expected at least one module package under app/modules/'
+
+        allowed_bootstrap = {'app.bootstrap.models', 'app.bootstrap.listeners', 'app.bootstrap.tasks'}
+
+        for mod in module_names:
+            protected_pattern = f'app.modules.{mod}.*'
+            own_module = f'app.modules.{mod}'
+            max_allowed = {own_module} | allowed_bootstrap
+
+            matching = [
+                contract
+                for contract in contracts
+                if contract.get('type') == 'protected'
+                and isinstance(protected_modules := contract.get('protected_modules'), list)
+                and protected_pattern in protected_modules
+            ]
+            assert matching, (
+                f'Module app/modules/{mod} is missing a type = "protected" facade contract in '
+                f'pyproject.toml with protected_modules containing {protected_pattern!r}.'
+            )
+
+            valid = [
+                contract
+                for contract in matching
+                if contract.get('as_packages', True) is True
+                and isinstance(allowed_importers := contract.get('allowed_importers'), list)
+                and own_module in allowed_importers
+                and set(allowed_importers) <= max_allowed
+            ]
+            assert valid, (
+                f'Protected facade contract for app/modules/{mod} must use as_packages = true, '
+                f'include {own_module!r}, and only allow importers from {sorted(max_allowed)}.'
+            )

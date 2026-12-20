@@ -61,12 +61,12 @@ app/modules/<module>/
 
 ## Architectural Boundary Contracts (`pyproject.toml`)
 
-- **Automatic wildcard coverage:** Placing a package under `app/modules/<mod>/` automatically enrolls it in all module contracts in `pyproject.toml` — no config edits are needed when adding standard modules or internal files:
+- **Automatic wildcard coverage:** Placing a package under `app/modules/<mod>/` automatically enrolls it in these wildcard contracts in `pyproject.toml`:
   - Core isolation (`app.core` cannot import `app.main`, `app.bootstrap`, or `app.modules`).
   - Composition-root isolation (`app.modules` cannot import `app.main` or `app.bootstrap`).
   - Account bottom-of-DAG guard (`app.modules.account` cannot import peer packages matching `app.modules.*`).
-  - Universal public-facade encapsulation (`forbidden` with `allow_indirect_imports = true`: `app.modules.*`, `app.bootstrap.routers`, and `app.main` cannot import `app.modules.*.*`). `app.bootstrap.{models,listeners,tasks}` stay excluded from `source_modules` so module `models`, `listeners`, and `tasks` remain private to external callers while still wired centrally.
   - Universal intra-module layering (`containers = ["app.modules.*"]`, optional plural layers `(routes) | (listeners)`, `(tasks)`, `(services)`, `(repositories)`, `(models)`).
+- **Per-module public-facade encapsulation (`type = "protected"`):** Each module declares one `protected` contract block in `pyproject.toml` (`protected_modules = ["app.modules.<mod>.*"]`, `allowed_importers = ["app.modules.<mod>", "app.bootstrap.models", "app.bootstrap.listeners", "app.bootstrap.tasks"]`). Internal files and subpackages inside the module are covered automatically by `.*` without listing individual files, and `tests/bootstrap/unit/test_wiring.py` fails if a new module omits this contract (or widens `allowed_importers` beyond itself and `app.bootstrap.{models,listeners,tasks}`).
 - **Namespace & naming discipline:** Keep `app/modules/` strictly for module packages (never loose utility `.py` files; shared code belongs in `app/core/`). Always use canonical plural layer names (`routes`, `listeners`, `tasks`, `services`, `repositories`, `models` — single `.py` file or subpackage), because the wildcard `layers` contract treats missing layers as optional.
 - **When to add explicit contracts:** Add a `forbidden` contract only when enforcing a specific cross-module DAG direction (like `account` at the bottom), or an `independence` contract only between modules with zero coupling (not even via public `__init__.py` facades).
 - **No silent contract bypasses:** Never silence a broken `import-linter` contract by adding `ignore_imports` or weakening contracts without explicit user approval.
@@ -78,5 +78,5 @@ app/modules/<module>/
 3. Include `router_v1` in `app/bootstrap/routers.py` (`router_v1.include_router(..., prefix='/<module>')`).
 4. If `listeners.py` exists, import it in `app/bootstrap/listeners.py`.
 5. If `tasks.py` exists, import it in `app/bootstrap/tasks.py` (use `async_session()` + `build_*_service(session)` inside tasks).
-6. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, and configure `.sample.env` / `.test.env` if needed. (No `pyproject.toml` edits are needed for standard modules under `app/modules/`.)
+6. Define module-local `enums.py` types (`<Mod>ErrorKey`, `<Mod>FileType`, `<Mod>JobType`), register any `UploadPolicy` via `register_upload_policy(...)`, add the module's `type = "protected"` facade contract in `pyproject.toml` (verified by `tests/bootstrap/unit/test_wiring.py`), and configure `.sample.env` / `.test.env` if needed.
 7. Add unit tests (`tests/modules/<module>/unit/`) and integration tests (`tests/modules/<module>/integration/`) plus factories, then run `ruff`, `ty`, `lint-imports`, and `pytest`.

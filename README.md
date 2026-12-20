@@ -29,7 +29,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 - **Auth & Account Module** — Complete OAuth2-compatible JWT authentication (working out of the box with Swagger UI's Authorize flow), DB-backed refresh/verification/reset tokens, registration, email verification, password reset, and profile management.
 - **Background Jobs & Scheduling** — Distributed task queues and cron scheduling with `Taskiq` + `Redis`, paired with persistent DB job tracking (`jobs_tasks` in `app/modules/jobs/`) and a status polling API.
 - **Direct-to-Storage Uploads** — `aioboto3` + local `RustFS` (S3-compatible) with presigned PUT/GET URLs, `UploadPolicy` validation, DB metadata (`files_storage_files` in `app/modules/files/`), and scheduled cleanup.
-- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `MailHog`), `structlog` logging, and RFC 9457 (`application/problem+json`) error handling.
+- **Built-in Backend Essentials** — Redis rate limiting (`ConfigurableRateLimiter`) and caching (`RedisCacheService` via `redis.asyncio`), async email (`aiosmtplib` + `Jinja2` + `Mailpit`), `structlog` logging, and RFC 9457 (`application/problem+json`) error handling.
 - **Modern Tooling & Testing** — Managed with `uv`, linted/checked with `Ruff`, `ty`, and `import-linter`, and backed by async `pytest` + `Factory Boy` + `HTTPX` + `Coverage.py`.
 
 ## Table of Contents
@@ -73,7 +73,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
    cp .sample.env .env
    ```
    Then replace **all** `changethis` placeholders in `.env` (`JWT_SECRET_KEY`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_SENDER_ADDRESS`, `EMAIL_SENDER_NAME`) before starting the stack—`BaseConfig` rejects `'changethis'` on startup even in `ENVIRONMENT=local`.
-3. Build and start the stack (`web`, `db`, `redis`, `queue_worker`, `queue_scheduler`, `mailhog`, `rustfs`):
+3. Build and start the stack (`web`, `db`, `redis`, `queue_worker`, `queue_scheduler`, `mailpit`, `rustfs`):
    ```bash
    docker compose build
    docker compose up -d
@@ -83,7 +83,7 @@ Once running, the local services are available at:
 
 - **API & Swagger UI:** `http://localhost:8000/docs` (ReDoc: `http://localhost:8000/redoc`)
 - **Health & Readiness Probes:** `http://localhost:8000/health` (liveness) and `http://localhost:8000/ready` (DB + Redis readiness)
-- **MailHog Web UI:** `http://localhost:8025`
+- **Mailpit Web UI:** `http://localhost:8025`
 - **RustFS Console:** `http://localhost:9001`
 
 For local `uv` dependency installation, Alembic migrations, linters, and tests, see [Development Environment and Tooling](#development-environment-and-tooling).
@@ -109,7 +109,7 @@ app/
 │   ├── exception_handlers.py    # Uniform exception-to-HTTP response mapping
 │   ├── health.py                # Health (/health) and readiness (/ready) probe router
 │   └── middlewares.py           # Request logging middleware
-├── modules/                     # Domain & capability modules (auto-guarded by import-linter wildcards)
+├── modules/                     # Domain & capability modules (guarded by import-linter contracts)
 │   ├── account/                 # Built-in module (Auth, Users, Profile)
 │   │   ├── __init__.py          # Public module interface (Gateway, DTOs, Events, Dependencies, Router)
 │   │   ├── dependencies/        # Internal & external FastAPI DI definitions
@@ -604,7 +604,7 @@ To keep dependencies strictly acyclic as your codebase grows, use these three st
 **Used:**
 
 - Async email handling: [aiosmtplib](https://aiosmtplib.readthedocs.io/en/stable)
-- Test SMTP server: [MailHog](https://github.com/mailhog/MailHog)
+- Test SMTP server: [Mailpit](https://github.com/axllent/mailpit)
 - Template engine: [Jinja2](https://jinja.palletsprojects.com)
 
 **Key Notes:**

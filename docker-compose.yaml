@@ -27,9 +27,9 @@ services:
       - app-network
 
   db:
-    image: postgres:17.11-alpine
+    image: postgres:18.7-alpine
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       - ./docker/db/init_scripts:/docker-entrypoint-initdb.d
     ports:
       - "5432:5432"
@@ -85,16 +85,19 @@ services:
     networks:
       - app-network
 
-  mailhog:
-    image: mailhog/mailhog
+  mailpit:
+    image: axllent/mailpit:v1.35.1
     ports:
       - "1025:1025"  # SMTP port
       - "8025:8025"  # Web UI port
+    environment:
+      - MP_SMTP_AUTH_ACCEPT_ANY=1
+      - MP_SMTP_AUTH_ALLOW_INSECURE=1
     networks:
       - app-network
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.1.0
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -118,7 +121,7 @@ services:
       - app-network
 
   rustfs_init:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.1.0
     depends_on:
       rustfs:
         condition: service_healthy
