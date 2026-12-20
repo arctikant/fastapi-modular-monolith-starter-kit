@@ -27,7 +27,7 @@ services:
       - app-network
 
   db:
-    image: postgres:17.6-alpine
+    image: postgres:17.11-alpine
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/db/init_scripts:/docker-entrypoint-initdb.d
@@ -46,7 +46,7 @@ services:
       - app-network
 
   redis:
-    image: redis:8.0-alpine
+    image: redis:8.12-alpine
     ports:
       - "6379:6379"
     command: redis-server --save 60 1 --loglevel warning
