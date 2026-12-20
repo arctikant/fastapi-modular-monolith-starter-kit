@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 
 dependencies = [
   "uvicorn[standard]>=0.56.0,<0.57.0",
-  "fastapi>=0.166.0,<0.167.0",
+  "fastapi>=0.166.0,<0.169.0",
   "pydantic[email]>=2.14.4,<2.15.0",
   "pydantic-settings>=2.16.4,<2.17.0",
   "sqlalchemy[asyncio]>=2.1.10",
