@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability
+    url: https://github.com/arctikant/fastapi-modular-monolith-starter-kit/security/policy
+    about: Report a security issue privately instead of opening a public issue.
+  - name: Questions & Discussions
+    url: https://github.com/arctikant/fastapi-modular-monolith-starter-kit/discussions
+    about: Ask usage, customization, or architecture questions in GitHub Discussions.
+  - name: Documentation & Architecture Overview
+    url: https://github.com/arctikant/fastapi-modular-monolith-starter-kit#readme
+    about: Review the README for Quick Start, architecture conventions, and module guides.

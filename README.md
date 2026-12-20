@@ -1,5 +1,6 @@
 # FastAPI Modular Monolith Starter Kit
 
+[![CI](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Ruff](https://img.shields.io/badge/linter-Ruff-D7FF64?logo=ruff&logoColor=black)](https://docs.astral.sh/ruff)
@@ -872,7 +873,9 @@ After forking the repository, fill in the **Project Context (Customize After For
 
 ## Contributing
 
-Contributions, bug reports, and architecture suggestions are welcome! Feel free to open an issue or submit a pull request—please make sure `ruff check .`, `ty check`, `lint-imports`, and `pytest` pass before submitting changes.
+Contributions, bug reports, and architecture suggestions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) before opening a pull request, or start a thread in [GitHub Discussions](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/discussions) for questions.
+
+To report a security vulnerability privately, see the [Security Policy](SECURITY.md).
 
 ## License
 

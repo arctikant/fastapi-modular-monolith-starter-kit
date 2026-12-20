@@ -1,0 +1,33 @@
+name: Feature or architecture proposal
+description: Suggest an improvement, new capability, or architectural refinement
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This starter kit favors **pragmatic simplicity** and clear modular monolith boundaries over heavy abstractions. Please focus on the concrete problem and why the added complexity pays off.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What problem does this solve, or what friction does it remove?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the approach, affected modules/layers, and any config or migration changes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and trade-offs
+      description: Mention simpler alternatives or deliberate trade-offs you considered.
+    validations:
+      required: false

@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a bug, regression, or broken setup
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! If this is a **security vulnerability**, please do not open a public issue — follow [SECURITY.md](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/security/policy) instead.
+
+        Please redact any secrets, tokens, or personal data before pasting logs.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the starter kit is affected?
+      options:
+        - Account (auth / profile / users)
+        - Files (presigned uploads / storage)
+        - Jobs (background tracking)
+        - Core infrastructure (DB / cache / events / queue / mail / API)
+        - Docker / local setup
+        - CI / tooling / docs
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and the actual behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide minimal steps, the endpoint, or the command needed to reproduce the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or traceback
+      description: Paste any relevant output (secrets redacted).
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Docker/Python version, and commit SHA if known.
+      placeholder: e.g. Ubuntu 24.04, Docker 27, Python 3.14, commit SHA
+    validations:
+      required: false
