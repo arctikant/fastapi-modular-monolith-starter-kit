@@ -1,3 +1,5 @@
+FROM ghcr.io/astral-sh/uv:0.11.3 AS uv
+
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -11,7 +13,7 @@ ENV PATH="/venv/bin:$PATH"
 WORKDIR /app
 
 # Install uv
-COPY --from=ghcr.io/astral-sh/uv:0.11.3 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 
 # Copy dependency files
 COPY pyproject.toml uv.lock ./
