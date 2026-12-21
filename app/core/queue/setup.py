@@ -30,9 +30,9 @@ def build_broker(
     if resolved_env == 'testing':
         return InMemoryBroker()
 
-    resolved_broker_url = broker_url if broker_url is not None else app_config.QUEUE_REDIS_BROKER_URL
+    resolved_broker_url = broker_url if broker_url is not None else str(app_config.QUEUE_REDIS_BROKER_URL)
     resolved_backend_url = (
-        result_backend_url if result_backend_url is not None else app_config.QUEUE_REDIS_RESULT_BACKEND
+        result_backend_url if result_backend_url is not None else str(app_config.QUEUE_REDIS_RESULT_BACKEND)
     )
     resolved_timeout = socket_timeout if socket_timeout is not None else app_config.REDIS_SOCKET_TIMEOUT
     stream_socket_timeout = QUEUE_XREAD_BLOCK_MS / 1000 + resolved_timeout + QUEUE_STREAM_SOCKET_TIMEOUT_BUFFER_SECONDS

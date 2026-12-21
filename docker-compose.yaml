@@ -1,7 +1,12 @@
+x-app-image: &app-image
+  build:
+    context: .
+    target: dev
+  image: app:dev
+
 services:
   web:
-    build: .
-    image: app:latest
+    <<: *app-image
     ports:
       - "${PORT:-8000}:${PORT:-8000}"
     environment:
@@ -61,7 +66,7 @@ services:
       - app-network
 
   queue_worker:
-    image: app:latest
+    <<: *app-image
     depends_on:
       db:
         condition: service_healthy
@@ -75,7 +80,7 @@ services:
       - app-network
 
   queue_scheduler:
-    image: app:latest
+    <<: *app-image
     depends_on:
       redis:
         condition: service_healthy

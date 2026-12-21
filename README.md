@@ -1,6 +1,7 @@
 # FastAPI Modular Monolith Starter Kit
 
 [![CI](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/arctikant/fastapi-modular-monolith-starter-kit)](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/releases)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Ruff](https://img.shields.io/badge/linter-Ruff-D7FF64?logo=ruff&logoColor=black)](https://docs.astral.sh/ruff)
@@ -36,6 +37,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 ## Table of Contents
 
 - [Quick Start](#quick-start)
+- [After Using This Template](#after-using-this-template)
 - [Project Structure and Architecture](#project-structure-and-architecture)
 - [General](#general)
   - [Database Layer](#database-layer)
@@ -66,7 +68,7 @@ The codebase emphasizes modern Python (`3.12+`) and fully asynchronous I/O—eve
 ## Quick Start
 
 > [!WARNING]
-> This Docker setup is designed for convenient local development and is not optimized for production. Do not use `docker-compose.yaml` or `Dockerfile` as-is on production servers.
+> `docker-compose.yaml` targets the `dev` stage of `Dockerfile` for convenient local development (hot reload, dev tools, and bundled Mailpit/RustFS) and is not intended for production. For production deployments, build the default non-root `prod` target of `Dockerfile` (see [Package manager and deployment](#package-manager-and-deployment)).
 
 1. Install [Docker](https://www.docker.com) and [Docker Compose](https://docs.docker.com/compose).
 2. Copy `.sample.env` to `.env`:
@@ -88,6 +90,24 @@ Once running, the local services are available at:
 - **RustFS Console:** `http://localhost:9001`
 
 For local `uv` dependency installation, Alembic migrations, linters, and tests, see [Development Environment and Tooling](#development-environment-and-tooling).
+
+## After Using This Template
+
+Once you create a repository from this template (or fork it), work through this checklist to tailor it to your application:
+
+1. **Rename project metadata & ownership:**
+   - Update `name`, `version`, `description`, and `license` in `pyproject.toml`, then run `uv lock` (or `docker compose exec web uv lock`) to refresh `uv.lock`.
+   - Update `PROJECT_NAME`, `DOMAIN`, `FRONTEND_URL`, and `BACKEND_CORS_ORIGINS` in `.sample.env` and `app/core/configs/app.py`.
+   - Update `LICENSE`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, and repository links in `.github/ISSUE_TEMPLATE/`.
+2. **Customize coding-agent instructions:** fill in the **Project Context (Customize After Forking)** section at the top of [`AGENTS.md`](AGENTS.md) with your domain, custom modules, and project-specific invariants.
+3. **Remove optional built-in modules (`files` and/or `jobs`) if unneeded:**
+   - Delete `app/modules/<mod>/`, `tests/modules/<mod>/`, and `tests/factories/file.py` or `tests/factories/job.py`.
+   - Remove the module's imports from `app/bootstrap/models.py`, `app/bootstrap/routers.py`, and (for `files`) `app/bootstrap/tasks.py`, then update `tests/bootstrap/unit/test_wiring.py`.
+   - Remove the module's `[[tool.importlinter.contracts]]` protected facade entry from `pyproject.toml`.
+   - Before your first deployment, remove its Alembic migration (`migrations/versions/0b3d1af9a4ed_create_files_storage_files_table.py` and/or `migrations/versions/886a209d3ce2_create_jobs_tasks_table.py`). The current revision chain is `f13f11d01b9e` (`account`) -> `886a209d3ce2` (`jobs`) -> `0b3d1af9a4ed` (`files`), so repoint `0b3d1af9a4ed`'s `down_revision` to `'f13f11d01b9e'` if you remove `jobs` while keeping `files`. If already deployed, generate a drop-table migration instead.
+   - If removing `files` and S3 storage altogether, optionally remove `rustfs` / `rustfs_init` from `docker-compose.yaml` and `S3_*` settings from `.sample.env`.
+4. **Configure production secrets & settings:** set strong `JWT_SECRET_KEY`, `POSTGRES_PASSWORD`, SMTP/S3 credentials, `ENVIRONMENT=production`, `USER_REGISTRATION_ALLOWED`, `BACKEND_CORS_ORIGINS`, and `FORWARDED_ALLOW_IPS` (see [`SECURITY.md`](SECURITY.md)).
+5. **Configure GitHub repository settings & CI:** enable branch rulesets/protection on `main` requiring CI checks (`Quality (ruff, ty, import-linter)`, `Tests (pytest)`, and `Docker (prod image)`), enable Dependabot alerts and secret scanning / push protection, and update the CI and Release badges at the top of `README.md`.
 
 ## Project Structure and Architecture
 
@@ -801,6 +821,31 @@ See [Quick Start](#quick-start) for initial Docker Compose setup. Common contain
 - `docker compose exec web alembic downgrade -1` — revert the latest migration
 - `docker compose exec web alembic revision --autogenerate -m "create some table."` — generate a new migration
 
+**Production Docker image:**
+
+`Dockerfile` is multi-stage: `docker-compose.yaml` targets the `dev` stage (with dev dependencies, `uv`, and `--reload` via `start.sh`), while the default `prod` stage excludes `uv` and dev extras, precompiles bytecode, runs as the non-root `app` user (UID `10001`), and launches `uvicorn` without `--reload` (configured via `HOST`, `PORT`, `WEB_CONCURRENCY`, `TIMEOUT_GRACEFUL_SHUTDOWN`, and `FORWARDED_ALLOW_IPS`).
+
+```bash
+# Build the default non-root production image
+docker build -t my-app:latest .
+
+# Run DB readiness + Alembic migrations as a one-off release job / initContainer
+docker run --rm --env-file .env.prod my-app:latest ./prestart.sh
+
+# Run the API server (configure /health and /ready probes in your orchestrator)
+docker run -d --stop-timeout 30 --env-file .env.prod -p 8000:8000 my-app:latest
+
+# Reuse the same image for Taskiq worker and scheduler
+docker run -d --stop-timeout 30 --env-file .env.prod my-app:latest \
+  taskiq worker --max-async-tasks 15 --wait-tasks-timeout 20 app.core.queue:broker app.bootstrap.tasks app.bootstrap.listeners
+# Run only a single scheduler replica to avoid duplicate cron triggers
+docker run -d --env-file .env.prod my-app:latest \
+  taskiq scheduler app.core.queue:scheduler app.bootstrap.tasks
+```
+
+> [!NOTE]
+> Each Uvicorn worker creates its own SQLAlchemy connection pool (`pool_size=5, max_overflow=10`). When scaling horizontally across Kubernetes pods, consider setting `WEB_CONCURRENCY=1` per pod and keeping `LOG_HANDLERS=stream` in multi-worker containers.
+
 ### Static code analyzers, linters and boundary checks
 
 **Used:**
@@ -875,7 +920,7 @@ After forking the repository, fill in the **Project Context (Customize After For
 
 Contributions, bug reports, and architecture suggestions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) before opening a pull request, or start a thread in [GitHub Discussions](https://github.com/arctikant/fastapi-modular-monolith-starter-kit/discussions) for questions.
 
-To report a security vulnerability privately, see the [Security Policy](SECURITY.md).
+To report a security vulnerability privately, see the [Security Policy](SECURITY.md). See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 

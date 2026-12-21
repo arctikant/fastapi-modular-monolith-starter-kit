@@ -1,6 +1,6 @@
 [project]
 name = "fastapi_modular_monolith_starter_kit"
-version = "0.1.1"
+version = "0.1.0"
 description = "Pragmatic async FastAPI starter kit built around Layered Architecture and Modular Monolith boundaries."
 readme = "README.md"
 license = "MIT"

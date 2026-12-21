@@ -1,7 +1,51 @@
-# Python
-__pycache__
-app.egg-info
-*.pyc
-.coverage
-htmlcov
+# Git & GitHub
+.git
+.gitignore
+.gitattributes
+.github
+
+# Environment files & secrets
+.env
+.env.*
+.sample.env
+.test.env
+
+# Python & virtual environments
+**/__pycache__
+**/*.py[cod]
+**/*$py.class
+**/*.egg-info
 .venv
+
+# Tool caches & coverage
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.import_linter_cache
+.grimp_cache
+.coverage
+.coverage.*
+coverage.xml
+htmlcov
+
+# IDE & OS files
+.vscode
+.idea
+**/.DS_Store
+**/Thumbs.db
+
+# Runtime logs, tests, docs & local tooling
+logs
+tests
+docs
+docker
+docker-compose*.yml
+docker-compose*.yaml
+compose*.yml
+compose*.yaml
+README.md
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
+AGENTS.md
+LICENSE

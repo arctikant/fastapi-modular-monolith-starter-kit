@@ -5,6 +5,7 @@ from pydantic import (
     AnyUrl,
     BeforeValidator,
     Field,
+    RedisDsn,
     TypeAdapter,
     computed_field,
     field_validator,
@@ -77,17 +78,11 @@ class AppConfig(BaseConfig):
             path=self.POSTGRES_DB,
         )
 
-    REDIS_HOST: str = ''
-    REDIS_PORT: int = 6379
+    REDIS_URL: RedisDsn = RedisDsn('redis://localhost:6379/0')
     REDIS_SOCKET_TIMEOUT: float = Field(default=2.0, gt=0)
 
     CACHE_ENABLED: bool = True
     CACHE_KEY_PREFIX: str = 'cache'
-
-    @computed_field  # type: ignore[misc]
-    @property
-    def redis_url(self) -> str:
-        return f'redis://{self.REDIS_HOST}:{self.REDIS_PORT}'
 
     SMTP_TLS: bool = True
     SMTP_SSL: bool = False
@@ -110,8 +105,15 @@ class AppConfig(BaseConfig):
     def emails_configured(self) -> bool:
         return bool(self.SMTP_HOST and self.EMAIL_SENDER_ADDRESS)
 
-    QUEUE_REDIS_BROKER_URL: str = ''
-    QUEUE_REDIS_RESULT_BACKEND: str = ''
+    QUEUE_REDIS_BROKER_URL: RedisDsn = RedisDsn('redis://localhost:6379/1')
+    QUEUE_REDIS_RESULT_BACKEND: RedisDsn = RedisDsn('redis://localhost:6379/1')
+
+    @field_validator('REDIS_URL', 'QUEUE_REDIS_BROKER_URL', 'QUEUE_REDIS_RESULT_BACKEND', mode='after')
+    @classmethod
+    def _reject_default_redis_password(cls, value: RedisDsn) -> RedisDsn:
+        if value.password is not None and value.password.strip().lower() == 'changethis':
+            raise ValueError("The Redis password is 'changethis', for security reasons, please change it.")
+        return value
 
     LOG_LEVEL: str = 'INFO'
     LOG_DIR: str = 'logs'

@@ -73,7 +73,7 @@ class RedisCacheService(CacheServiceInterface):
         loop = asyncio.get_running_loop()
         if self._owned_client is None or self._owned_loop is not loop:
             timeout = self._socket_timeout if self._socket_timeout is not None else app_config.REDIS_SOCKET_TIMEOUT
-            url = self._redis_url if self._redis_url is not None else app_config.redis_url
+            url = self._redis_url if self._redis_url is not None else str(app_config.REDIS_URL)
             self._owned_client = redis.from_url(
                 url,
                 socket_connect_timeout=timeout,

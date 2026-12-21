@@ -33,7 +33,7 @@ This repository is maintained on a best-effort basis by a solo maintainer. You c
 
 When building an application from this starter kit, keep these defaults in mind before deploying to production:
 
-- `Dockerfile` and `docker-compose.yaml` are configured for local development, not production deployments.
+- `docker-compose.yaml` targets the `dev` stage of `Dockerfile` for local development only; for production deployments, build the default non-root `prod` target and run `./prestart.sh` as a dedicated migration step rather than inside every API replica.
 - Replace all `changethis` placeholders and local development defaults in `.env` with production values — including a cryptographically strong `JWT_SECRET_KEY`, `POSTGRES_PASSWORD`, `S3_ACCESS_KEY`/`S3_SECRET_KEY`, `SMTP_TLS`, `BACKEND_CORS_ORIGINS`, `ENVIRONMENT`, and `USER_REGISTRATION_ALLOWED`.
 - Keep `FORWARDED_ALLOW_IPS` restricted to trusted reverse-proxy IPs/CIDRs; never set it to `*` unless the app is strictly unreachable except through your trusted proxy.
 - Restrict `/ready` (and optionally `/health`) to internal or cluster networks at your reverse proxy or ingress layer.

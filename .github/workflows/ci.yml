@@ -98,3 +98,26 @@ jobs:
         env:
           POSTGRES_SERVER: 127.0.0.1
         run: uv run --no-sync pytest
+
+  docker:
+    name: Docker (prod image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build production image
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: docker build -t app:ci .
+
+      - name: Smoke-test production image
+        run: |
+          docker compose config --quiet
+          test "$(docker run --rm app:ci id -u)" = "10001"
+          docker run --rm app:ci sh -c '! command -v uv >/dev/null && ! command -v pytest >/dev/null && test -x /app/prestart.sh'
+          docker run --rm --env-file .test.env -e POSTGRES_SERVER=127.0.0.1 app:ci python -c "import app.main, app.bootstrap.tasks, app.bootstrap.listeners"

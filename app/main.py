@@ -27,7 +27,7 @@ async def lifespan(app_instance: FastAPI):
             stack.push_async_callback(engine.dispose)
 
         redis_client = redis.from_url(
-            app_config.redis_url,
+            str(app_config.REDIS_URL),
             socket_connect_timeout=app_config.REDIS_SOCKET_TIMEOUT,
             socket_timeout=app_config.REDIS_SOCKET_TIMEOUT,
         )

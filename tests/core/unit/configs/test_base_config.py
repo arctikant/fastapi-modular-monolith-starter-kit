@@ -104,3 +104,43 @@ class TestAppConfig:
     def test_frontend_url_rejects_invalid_http_urls(self, invalid_url: str) -> None:
         with pytest.raises(ValidationError):
             _build_app_config(FRONTEND_URL=invalid_url)
+
+    @pytest.mark.parametrize(
+        ('value', 'expected'),
+        [
+            ('redis://redis:6379', 'redis://redis:6379/0'),
+            ('redis://:secret@redis:6379/0', 'redis://:secret@redis:6379/0'),
+            ('redis://default:secret@redis:6379/0', 'redis://default:secret@redis:6379/0'),
+            (
+                'rediss://default:secret@host.example.com:6379/0?ssl_cert_reqs=required',
+                'rediss://default:secret@host.example.com:6379/0?ssl_cert_reqs=required',
+            ),
+        ],
+    )
+    def test_redis_url_accepts_valid_variants(self, value: str, expected: str) -> None:
+        cfg = _build_app_config(REDIS_URL=value)
+        assert str(cfg.REDIS_URL) == expected
+
+    @pytest.mark.parametrize('field', ['REDIS_URL', 'QUEUE_REDIS_BROKER_URL', 'QUEUE_REDIS_RESULT_BACKEND'])
+    @pytest.mark.parametrize('invalid_url', ['', 'test', 'http://redis:6379', '"redis://redis:6379/0"'])
+    def test_redis_urls_reject_invalid_values(self, field: str, invalid_url: str) -> None:
+        with pytest.raises(ValidationError):
+            _build_app_config(**{field: invalid_url})
+
+    @pytest.mark.parametrize('field', ['REDIS_URL', 'QUEUE_REDIS_BROKER_URL', 'QUEUE_REDIS_RESULT_BACKEND'])
+    @pytest.mark.parametrize(
+        'password_url',
+        [
+            'redis://:changethis@redis:6379/0',
+            'rediss://default:CHANGETHIS@host.example.com:6379/0',
+        ],
+    )
+    def test_redis_urls_reject_changethis_password(self, field: str, password_url: str) -> None:
+        with pytest.raises(ValidationError, match='changethis'):
+            _build_app_config(**{field: password_url})
+
+    @pytest.mark.parametrize('field', ['REDIS_URL', 'QUEUE_REDIS_BROKER_URL', 'QUEUE_REDIS_RESULT_BACKEND'])
+    @pytest.mark.parametrize('valid_url', ['redis://redis:6379/0', 'rediss://default:real-secret@redis:6379/1'])
+    def test_redis_urls_allow_passwordless_and_real_passwords(self, field: str, valid_url: str) -> None:
+        cfg = _build_app_config(**{field: valid_url})
+        assert str(getattr(cfg, field)) == valid_url
